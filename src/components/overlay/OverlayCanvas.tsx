@@ -1,6 +1,6 @@
 "use client";
 
-import { useAppStore } from '@/store/appStore';
+import { useApp } from '@/context/AppContext';
 import React, { useRef, useEffect, useState } from 'react';
 import { useCollection, useFirestore, useMemoFirebase, useUser } from '@/firebase';
 import { collection, query, where } from 'firebase/firestore';
@@ -27,7 +27,7 @@ async function loadFont(fontFamily: string, weight: string | number = 400): Prom
 
 export function OverlayCanvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const { activeSceneId, selectedOverlayId, setSelectedOverlayId, activeStreamId } = useAppStore();
+  const { activeSceneId, selectedOverlayId, setSelectedOverlayId, activeStreamId } = useApp();
   const { user } = useUser();
   const db = useFirestore();
 

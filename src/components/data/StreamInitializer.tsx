@@ -2,7 +2,7 @@
 import { useEffect } from 'react';
 import { useCollection, useFirestore, useMemoFirebase, useUser } from '@/firebase';
 import { collection, doc, getDocs, setDoc, writeBatch } from 'firebase/firestore';
-import { useAppStore } from '@/store/appStore';
+import { useApp } from '@/context/AppContext';
 import type { Stream } from '@/data/types';
 import { Loader2 } from 'lucide-react';
 
@@ -11,7 +11,7 @@ import { Loader2 } from 'lucide-react';
 export function StreamInitializer({ children }: { children: React.ReactNode }) {
     const { user } = useUser();
     const db = useFirestore();
-    const { setActiveStreamId, setActiveSceneId, activeStreamId, activeSceneId } = useAppStore();
+    const { setActiveStreamId, setActiveSceneId, activeStreamId, activeSceneId } = useApp();
 
     const streamsQuery = useMemoFirebase(() => 
         user ? collection(db, 'users', user.uid, 'streams') : null,

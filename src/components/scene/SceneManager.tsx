@@ -1,6 +1,6 @@
 "use client";
 
-import { useAppStore } from '@/store/appStore';
+import { useApp } from '@/context/AppContext';
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Clapperboard, Plus, Copy, Trash2, Loader2 } from "lucide-react";
@@ -16,7 +16,7 @@ import type { Scene } from '@/data/types';
 export function SceneManager() {
   const { user } = useUser();
   const db = useFirestore();
-  const { activeSceneId, setActiveSceneId, activeStreamId } = useAppStore();
+  const { activeSceneId, setActiveSceneId, activeStreamId } = useApp();
   const [editingSceneId, setEditingSceneId] = useState<string | null>(null);
   const [newName, setNewName] = useState('');
 

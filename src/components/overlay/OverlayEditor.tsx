@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Separator } from "@/components/ui/separator";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
-import { useAppStore } from "@/store/appStore";
+import { useApp } from "@/context/AppContext";
 import { Layers, Plus, Trash2, Image as ImageIcon, Pilcrow, Tally1, Star, Loader2 } from "lucide-react";
 import { AIGenerator } from "./AIGenerator";
 import { useCollection, useFirestore, useMemoFirebase, useUser } from "@/firebase";
@@ -20,7 +20,7 @@ import { addOverlay, deleteOverlay, updateOverlay } from "@/data/mutations";
 export function OverlayEditor() {
   const { user } = useUser();
   const db = useFirestore();
-  const { activeSceneId, selectedOverlayId, setSelectedOverlayId, activeStreamId } = useAppStore();
+  const { activeSceneId, selectedOverlayId, setSelectedOverlayId, activeStreamId } = useApp();
 
   const overlaysQuery = useMemoFirebase(() => 
       user && activeStreamId && activeSceneId 
