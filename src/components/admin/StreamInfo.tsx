@@ -27,7 +27,7 @@ export function StreamInfo() {
         );
     }
     
-    const cameraUrl = `${window.location.origin}/camera/${user.uid}/${activeStreamId}`;
+    const cameraUrl = `https://livestreaming-mu-five.vercel.app/camera/${user.uid}/${activeStreamId}`;
 
     const handleCopy = () => {
         navigator.clipboard.writeText(cameraUrl);

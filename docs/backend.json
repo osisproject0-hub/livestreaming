@@ -363,7 +363,6 @@
   },
   "auth": {
     "providers": [
-      "password",
       "anonymous"
     ]
   },
