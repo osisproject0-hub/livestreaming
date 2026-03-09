@@ -22,6 +22,8 @@ export function CameraPublisher({ userId, streamId }: { userId: string, streamId
   const { toast } = useToast();
   const [connectionState, setConnectionState] = useState<RTCPeerConnectionState>('new');
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
+  const iceCandidateQueue = useRef<RTCIceCandidate[]>([]);
+
 
   useEffect(() => {
     if (!isUserLoading && !user) {
@@ -67,9 +69,8 @@ export function CameraPublisher({ userId, streamId }: { userId: string, streamId
     let unsubscribers: Unsubscribe[] = [];
 
     const setupConnection = async () => {
-        // 1. Cleanup old signaling data for this camera
+        // 1. Camera is slave: Cleanup only its own previous ICE candidates
         const batch = writeBatch(db);
-        batch.delete(cameraSignalingRef);
         const iceSnapshot = await getDocs(cameraIceCandidatesRef);
         if(!isEffectActive) return;
         iceSnapshot.forEach(doc => batch.delete(doc.ref));
@@ -104,13 +105,21 @@ export function CameraPublisher({ userId, streamId }: { userId: string, streamId
             }
         };
         
-        // 4. Listen for remote ICE candidates
+        // 4. Listen for remote (admin) ICE candidates
         const unsubscribeRemoteIce = onSnapshot(controlIceCandidatesRef, (snapshot) => {
             if(!isEffectActive) return;
-            snapshot.docChanges().forEach((change) => {
-                if (change.type === 'added' && pc.signalingState !== 'closed') {
+            snapshot.docChanges().forEach(async (change) => {
+                if (change.type === 'added') {
                     const candidate = new RTCIceCandidate(change.doc.data());
-                    pc.addIceCandidate(candidate).catch(e => console.error("Publisher: Error adding ICE candidate: ", e));
+                    try {
+                        if (pc.remoteDescription) {
+                            await pc.addIceCandidate(candidate);
+                        } else {
+                            iceCandidateQueue.current.push(candidate);
+                        }
+                    } catch(e) {
+                        if (isEffectActive) console.error("Publisher: Error adding ICE candidate: ", e);
+                    }
                 }
             });
         });
@@ -123,6 +132,13 @@ export function CameraPublisher({ userId, streamId }: { userId: string, streamId
           if (data?.offer) {
             try {
                 await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
+                 if(!isEffectActive) return;
+
+                // Process any queued candidates from admin
+                while(iceCandidateQueue.current.length > 0) {
+                    const candidate = iceCandidateQueue.current.shift();
+                    if (candidate) await pc.addIceCandidate(candidate);
+                }
                 if(!isEffectActive) return;
 
                 const answerDescription = await pc.createAnswer();
@@ -152,6 +168,7 @@ export function CameraPublisher({ userId, streamId }: { userId: string, streamId
 
     return () => {
         isEffectActive = false;
+        iceCandidateQueue.current = [];
         
         unsubscribers.forEach(unsub => unsub());
 

@@ -22,6 +22,7 @@ export function WebRTCPlayer() {
   const db = useFirestore();
   const { toast } = useToast();
   const [connectionState, setConnectionState] = useState<RTCPeerConnectionState>('new');
+  const iceCandidateQueue = useRef<RTCIceCandidate[]>([]);
   
   const controlSignalingRef = useMemoFirebase(() => 
     user && activeStreamId ? doc(db, 'users', user.uid, 'streams', activeStreamId, 'webrtcSignaling', 'control') : null,
@@ -73,7 +74,7 @@ export function WebRTCPlayer() {
     let unsubscribers: Unsubscribe[] = [];
     
     const setupConnection = async () => {
-        // 1. Cleanup old signaling data
+        // 1. Admin is master: Cleanup all old signaling data
         const batch = writeBatch(db);
         batch.delete(controlSignalingRef);
         batch.delete(cameraSignalingRef);
@@ -86,42 +87,58 @@ export function WebRTCPlayer() {
         await batch.commit();
         if (!isEffectActive) return;
 
-        // 2. Setup ICE candidate listener for this peer
+        // 2. Setup local ICE listener
         pc.onicecandidate = event => {
             if (isEffectActive && event.candidate) {
                 addDoc(controlIceCandidatesRef, event.candidate.toJSON());
             }
         };
         
-        // 3. Listen for remote ICE candidates
+        // 3. Listen for remote (camera) ICE candidates
         const unsubscribeRemoteIce = onSnapshot(cameraIceCandidatesRef, (snapshot) => {
             if (!isEffectActive) return;
-            snapshot.docChanges().forEach((change) => {
-                if (change.type === 'added' && pc.signalingState !== 'closed') {
+            snapshot.docChanges().forEach(async (change) => {
+                if (change.type === 'added') {
                     const candidate = new RTCIceCandidate(change.doc.data());
-                    pc.addIceCandidate(candidate).catch(e => console.error("Player: Error adding ICE candidate", e));
+                    try {
+                        if (pc.remoteDescription) {
+                            await pc.addIceCandidate(candidate);
+                        } else {
+                            iceCandidateQueue.current.push(candidate);
+                        }
+                    } catch (e) {
+                         if (isEffectActive) console.error("Player: Error adding ICE candidate", e);
+                    }
                 }
             });
         });
         unsubscribers.push(unsubscribeRemoteIce);
 
-        // 4. Listen for the answer
-        const unsubscribeAnswer = onSnapshot(cameraSignalingRef, (snapshot) => {
+        // 4. Listen for the answer from camera
+        const unsubscribeAnswer = onSnapshot(cameraSignalingRef, async (snapshot) => {
             if (!isEffectActive || pc.signalingState === 'closed' || pc.currentRemoteDescription) return;
             const data = snapshot.data();
             if (data?.answer) {
-                const answerDescription = new RTCSessionDescription(data.answer);
-                pc.setRemoteDescription(answerDescription).catch(e => console.error("Player: Error setting remote description", e));
+                try {
+                  const answerDescription = new RTCSessionDescription(data.answer);
+                  await pc.setRemoteDescription(answerDescription);
+
+                  // Process any queued ICE candidates
+                  while(iceCandidateQueue.current.length > 0) {
+                      const candidate = iceCandidateQueue.current.shift();
+                      if (candidate) await pc.addIceCandidate(candidate);
+                  }
+                } catch(e) {
+                  if (isEffectActive) console.error("Player: Error setting remote description", e);
+                }
             }
         });
         unsubscribers.push(unsubscribeAnswer);
 
         // 5. Create and send offer
         try {
-            // This check is important. An offer can only be created from a 'stable' state.
-            if (pc.signalingState !== 'stable') {
-                return;
-            }
+            if (pc.signalingState !== 'stable') return;
+            
             const offerDescription = await pc.createOffer();
             if (!isEffectActive) return;
             await pc.setLocalDescription(offerDescription);
@@ -144,6 +161,7 @@ export function WebRTCPlayer() {
 
     return () => {
       isEffectActive = false;
+      iceCandidateQueue.current = [];
       
       unsubscribers.forEach(unsub => unsub());
 
