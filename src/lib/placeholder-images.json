@@ -1,3 +1,16 @@
 {
-  "placeholderImages": []
+  "placeholderImages": [
+    {
+      "id": "video-poster",
+      "description": "A placeholder image for the main video player before the stream starts.",
+      "imageUrl": "https://picsum.photos/seed/webrtc/1280/720",
+      "imageHint": "tech abstract"
+    },
+    {
+      "id": "logo-placeholder",
+      "description": "A placeholder for a logo overlay.",
+      "imageUrl": "https://picsum.photos/seed/logo/200/100",
+      "imageHint": "logo abstract"
+    }
+  ]
 }
