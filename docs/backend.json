@@ -333,6 +333,32 @@
         "isEnabled",
         "createdAt"
       ]
+    },
+    "WebRTCSignaling": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "title": "WebRTCSignaling",
+        "type": "object",
+        "description": "Sebuah dokumen sementara yang digunakan untuk proses signaling WebRTC antara dua peer. Ini berisi offer SDP, answer SDP, dan kandidat ICE yang diperlukan untuk membangun koneksi peer-to-peer.",
+        "properties": {
+          "offer": {
+            "type": "object",
+            "description": "Deskripsi sesi (SDP) dari peer yang memulai koneksi.",
+            "properties": {
+              "type": { "type": "string", "enum": ["offer"] },
+              "sdp": { "type": "string" }
+            },
+            "required": ["type", "sdp"]
+          },
+          "answer": {
+            "type": "object",
+            "description": "Deskripsi sesi (SDP) dari peer yang menjawab.",
+            "properties": {
+              "type": { "type": "string", "enum": ["answer"] },
+              "sdp": { "type": "string" }
+            },
+            "required": ["type", "sdp"]
+          }
+        }
     }
   },
   "auth": {
@@ -452,7 +478,7 @@
           "schema": {
             "$ref": "#/backend/entities/WebRTCSignaling"
           },
-          "description": "Digunakan untuk pertukaran sinyal WebRTC (SDP, kandidat ICE) antara operator dan publisher. Termasuk denormalized 'operatorId' dan 'streamId' untuk otorisasi kemandirian.",
+          "description": "Digunakan untuk pertukaran sinyal WebRTC (SDP, kandidat ICE) antara operator dan publisher. `signalingDocId` biasanya 'control' untuk admin dan 'camera' untuk publisher. Subkoleksi 'iceCandidates' akan dibuat di bawahnya.",
           "params": [
             {
               "name": "userId",
@@ -464,7 +490,7 @@
             },
             {
               "name": "signalingDocId",
-              "description": "Pengidentifikasi unik untuk dokumen signaling WebRTC."
+              "description": "Pengidentifikasi unik untuk dokumen signaling WebRTC (misalnya, 'control' atau 'camera')."
             }
           ]
         }

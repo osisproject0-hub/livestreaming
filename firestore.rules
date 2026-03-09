@@ -168,10 +168,12 @@ service cloud.firestore {
          * Relational integrity checks are relaxed here as the data is transient.
          */
         match /webrtcSignaling/{signalingDocId} {
-          allow get, list: if isOwner(userId);
-          allow create: if isOwner(userId);
-          allow update: if isExistingOwner(userId);
-          allow delete: if isExistingOwner(userId);
+          // Anyone authenticated can read/write to allow camera operators to connect
+          allow read, write: if isSignedIn();
+          
+          match /iceCandidates/{candidateId} {
+             allow read, write: if isSignedIn();
+          }
         }
       }
     }

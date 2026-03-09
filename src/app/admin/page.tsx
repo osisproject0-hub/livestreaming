@@ -4,6 +4,7 @@ import { RestreamControls } from "@/components/restream/RestreamControls";
 import { OverlayEditor } from "@/components/overlay/OverlayEditor";
 import { PerformanceMonitor } from "@/components/stats/PerformanceMonitor";
 import { StreamInitializer } from "@/components/data/StreamInitializer";
+import { StreamInfo } from "@/components/admin/StreamInfo";
 
 export default function AdminDashboardPage() {
   return (
@@ -13,6 +14,9 @@ export default function AdminDashboardPage() {
             <StreamPreview />
         </div>
         <div className="col-span-12 row-span-5 lg:col-span-4 lg:row-span-4">
+            <StreamInfo />
+        </div>
+         <div className="col-span-12 row-span-5 lg:col-span-4 lg:row-span-4">
             <RestreamControls />
         </div>
         <div className="col-span-12 row-span-4 lg:col-span-4 lg:row-span-4">
