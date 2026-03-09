@@ -1,0 +1,179 @@
+rules_version = '2';
+
+/**
+ * @title Firebase Security Rules for Live Streaming Control Room
+ * @author AI Architect
+ * @date 2024-05-16
+ *
+ * @description
+ * This ruleset provides a secure authorization model for a live streaming
+ * control room application. It is designed for rapid prototyping, focusing on
+ * strict access control while maintaining flexibility in data schemas.
+ *
+ * @philosophy Core Philosophy
+ * The security model is based on strict user ownership. All data, including
+ * streams, scenes, overlays, and other configurations, is private to the
+ * user (operator) who created it. There is no concept of public data or
+ * cross-user data access in this model.
+ *
+ * @structure Data Structure
+ * All application data is hierarchically nested under a user-specific path:
+ * `/users/{userId}`. This creates a secure data silo for each operator,
+ * ensuring that a user can only ever access their own data tree. This
+ * structural segregation simplifies rules and enhances security.
+ *
+ * @decisions Key Security Decisions
+ * - User Enumeration is Disallowed: Listing the top-level `/users`
+ *   collection is explicitly forbidden to protect user privacy.
+ * - Strict Ownership: All subcollections (streams, scenes, etc.) can only be
+ *   accessed by the user designated by the `{userId}` in the path.
+ * - Default Secure: Any operation not explicitly permitted is denied.
+ *
+ * @denormalization Denormalization for Authorization
+ * To ensure fast and simple authorization checks, key identifiers are
+ * denormalized. For example, a `Stream` document contains an `operatorId`
+ * field that must match the `{userId}` from the path. This avoids costly
+ * and complex `get()` calls in security rules, which is critical for a
+ * real-time application. Subcollection documents also contain a `streamId`
+ * to maintain relational integrity with their parent stream.
+ *
+ * @segregation Structural Segregation
+ * The data model inherently enforces security through its structure. By
+ * nesting all user-related data within `/users/{userId}/...`, we guarantee
+ * that a uniform security posture (owner-only access) applies to all
+ * documents within that user's data tree.
+ */
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper functions for readable and reusable logic
+    
+    /**
+     * Checks if the user is authenticated.
+     */
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    /**
+     * Checks if the authenticated user's UID matches the provided userId.
+     * This is the cornerstone of the ownership model.
+     * @param userId The user ID from the document path.
+     */
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+    
+    /**
+     * Verifies ownership for an existing document. Used for update and delete.
+     * CRITICAL: Prevents operations on non-existent documents.
+     * @param userId The user ID from the document path.
+     */
+    function isExistingOwner(userId) {
+      return isOwner(userId) && resource != null;
+    }
+
+    /**
+     * @description
+     * Manages user profile documents. Each user can create and manage their
+     * own profile, but cannot see or interact with any other user's profile.
+     * @path /users/{userId}
+     * @allow (create) An authenticated user creating their own profile document.
+     * @deny (list) Any user attempting to list all user profiles.
+     * @principle Restricts access to a user's own data tree and prevents user enumeration.
+     */
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false; // Disallow user enumeration for security.
+      allow create: if isOwner(userId) && request.resource.data.id == userId;
+      allow update: if isExistingOwner(userId) && request.resource.data.id == resource.data.id;
+      allow delete: if isExistingOwner(userId);
+
+      /**
+       * @description
+       * Manages stream configurations owned by the user. A user has full control
+       * over their own streams.
+       * @path /users/{userId}/streams/{streamId}
+       * @allow (create) An owner creating a new stream configuration under their own profile.
+       * @deny (get) A different user trying to read another user's stream config.
+       * @principle Enforces document ownership for all operations and validates
+       * relational integrity via the denormalized `operatorId`.
+       */
+      match /streams/{streamId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && request.resource.data.operatorId == userId;
+        allow update: if isExistingOwner(userId) && request.resource.data.operatorId == resource.data.operatorId;
+        allow delete: if isExistingOwner(userId);
+
+        /**
+         * @description
+         * Manages scenes belonging to a specific stream. Access is controlled by
+         * ownership of the parent user profile.
+         * @path /users/{userId}/streams/{streamId}/scenes/{sceneId}
+         * @allow (list) An owner listing all scenes for one of their streams.
+         * @deny (create) An owner trying to create a scene for another user's stream.
+         * @principle Path-based ownership ensures that only the stream owner can manage
+         * its sub-resources like scenes.
+         */
+        match /scenes/{sceneId} {
+          allow get, list: if isOwner(userId);
+          allow create: if isOwner(userId) && request.resource.data.streamId == streamId;
+          allow update: if isExistingOwner(userId) && request.resource.data.streamId == resource.data.streamId;
+          allow delete: if isExistingOwner(userId);
+        }
+
+        /**
+         * @description
+         * Manages graphical overlays belonging to a specific stream. Access is
+         * controlled by ownership of the parent user profile.
+         * @path /users/{userId}/streams/{streamId}/overlays/{overlayId}
+         * @allow (update) An owner updating an overlay for one of their streams.
+         * @deny (delete) A different user trying to delete an overlay.
+         * @principle Path-based ownership ensures that only the stream owner can manage
+         * its sub-resources like overlays.
+         */
+        match /overlays/{overlayId} {
+          allow get, list: if isOwner(userId);
+          allow create: if isOwner(userId) && request.resource.data.streamId == streamId;
+          allow update: if isExistingOwner(userId) && request.resource.data.streamId == resource.data.streamId;
+          allow delete: if isExistingOwner(userId);
+        }
+
+        /**
+         * @description
+         * Manages restream destinations (e.g., YouTube, Facebook) for a stream.
+         * Access is controlled by ownership of the parent user profile.
+         * @path /users/{userId}/streams/{streamId}/restreamDestinations/{destinationId}
+         * @allow (create) An owner adding a new restream destination.
+         * @deny (get) A different user reading restream destination details.
+         * @principle Path-based ownership ensures that only the stream owner can manage
+         * its sub-resources like restream destinations.
+         */
+        match /restreamDestinations/{destinationId} {
+          allow get, list: if isOwner(userId);
+          allow create: if isOwner(userId) && request.resource.data.streamId == streamId;
+          allow update: if isExistingOwner(userId) && request.resource.data.streamId == resource.data.streamId;
+          allow delete: if isExistingOwner(userId);
+        }
+
+        /**
+         * @description
+         * Manages WebRTC signaling documents for establishing a connection.
+         * These documents contain transient data like SDP and ICE candidates.
+         * Access is restricted to the stream owner.
+         * @path /users/{userId}/streams/{streamId}/webrtcSignaling/{signalingDocId}
+         * @allow (create, update, delete) The stream owner freely managing the signaling process.
+         * @deny (get) Any user other than the owner accessing the signaling data.
+         * @principle Path-based ownership secures real-time communication channels.
+         * Relational integrity checks are relaxed here as the data is transient.
+         */
+        match /webrtcSignaling/{signalingDocId} {
+          allow get, list: if isOwner(userId);
+          allow create: if isOwner(userId);
+          allow update: if isExistingOwner(userId);
+          allow delete: if isExistingOwner(userId);
+        }
+      }
+    }
+  }
+}

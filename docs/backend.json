@@ -1,0 +1,475 @@
+{
+  "entities": {
+    "UserProfile": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "UserProfile",
+      "type": "object",
+      "description": "Merepresentasikan profil pengguna operator yang mengelola sesi live streaming. Entitas ini mengacu pada sistem autentikasi eksternal untuk identifikasi pengguna.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Pengidentifikasi unik untuk entitas UserProfile, biasanya berasal dari sistem autentikasi eksternal."
+        },
+        "email": {
+          "type": "string",
+          "description": "Alamat email pengguna.",
+          "format": "email"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Nama tampilan pilihan pengguna."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp kapan profil pengguna dibuat.",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Timestamp kapan profil pengguna terakhir diperbarui.",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "email",
+        "displayName"
+      ]
+    },
+    "Stream": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "Stream",
+      "type": "object",
+      "description": "Merepresentasikan konfigurasi, status, dan sumber daya yang terkait dengan sesi live stream yang sedang berlangsung atau yang akan datang.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Pengidentifikasi unik untuk entitas Stream."
+        },
+        "operatorId": {
+          "type": "string",
+          "description": "Referensi ke UserProfile yang mengelola stream ini. (Relasi: UserProfile 1:N Stream)"
+        },
+        "name": {
+          "type": "string",
+          "description": "Nama yang ditentukan pengguna untuk stream."
+        },
+        "status": {
+          "type": "string",
+          "description": "Status stream saat ini (misalnya, 'idle', 'ingesting', 'streaming', 'recording', 'error')."
+        },
+        "ingestType": {
+          "type": "string",
+          "description": "Jenis ingest video (misalnya, 'WebRTC')."
+        },
+        "webrtcSignalingDocId": {
+          "type": "string",
+          "description": "ID dokumen di Firebase Firestore yang digunakan untuk signaling WebRTC untuk stream ini. Ini memfasilitasi pertukaran kandidat ICE dan penawaran/jawaban SDP."
+        },
+        "currentSceneId": {
+          "type": "string",
+          "description": "Referensi ke Scene yang saat ini aktif untuk stream ini. (Relasi: Scene 1:N Stream)"
+        },
+        "resolution": {
+          "type": "string",
+          "description": "Resolusi output stream saat ini (misalnya, '1080p', '720p')."
+        },
+        "bitrate": {
+          "type": "number",
+          "description": "Bitrate output stream saat ini dalam kbps."
+        },
+        "isRecording": {
+          "type": "boolean",
+          "description": "Menunjukkan apakah fitur perekaman aktif untuk stream ini."
+        },
+        "recordingPath": {
+          "type": "string",
+          "description": "Jalur atau URL tempat rekaman disimpan (lokal atau penyimpanan cloud).",
+          "format": "uri"
+        },
+        "isActive": {
+          "type": "boolean",
+          "description": "Menunjukkan apakah stream saat ini aktif/live."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp kapan konfigurasi stream dibuat.",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Timestamp kapan konfigurasi stream terakhir diperbarui.",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "operatorId",
+        "name",
+        "status",
+        "ingestType",
+        "webrtcSignalingDocId",
+        "currentSceneId",
+        "resolution",
+        "bitrate",
+        "isRecording",
+        "isActive",
+        "createdAt"
+      ]
+    },
+    "Scene": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "Scene",
+      "type": "object",
+      "description": "Merepresentasikan tata letak yang telah dikonfigurasi sebelumnya dari sumber video dan elemen overlay grafis yang dapat diterapkan pada stream.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Pengidentifikasi unik untuk entitas Scene."
+        },
+        "streamId": {
+          "type": "string",
+          "description": "Referensi ke Stream tempat scene ini berada. (Relasi: Stream 1:N Scene)"
+        },
+        "name": {
+          "type": "string",
+          "description": "Nama yang ditentukan pengguna untuk scene (misalnya, 'Intro', 'Konten Utama', 'Outro')."
+        },
+        "videoSourceUrl": {
+          "type": "string",
+          "description": "URL atau pengidentifikasi untuk sumber video utama scene ini (misalnya, 'webrtc-ingest-feed').",
+          "format": "uri"
+        },
+        "overlayIds": {
+          "type": "array",
+          "description": "Array referensi ke Overlay yang termasuk dalam scene ini. (Relasi: Scene N:N Overlay)",
+          "items": {
+            "type": "string"
+          }
+        },
+        "order": {
+          "type": "number",
+          "description": "Bilangan bulat yang menunjukkan urutan tampilan scene dalam daftar."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp kapan scene dibuat.",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Timestamp kapan scene terakhir diperbarui.",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "streamId",
+        "name",
+        "videoSourceUrl",
+        "overlayIds",
+        "order",
+        "createdAt"
+      ]
+    },
+    "Overlay": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "Overlay",
+      "type": "object",
+      "description": "Merepresentasikan elemen grafis yang dapat disesuaikan (misalnya, teks, gambar, logo, ticker bergulir) yang dapat ditumpangkan pada scene video.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Pengidentifikasi unik untuk entitas Overlay."
+        },
+        "streamId": {
+          "type": "string",
+          "description": "Referensi ke Stream tempat overlay ini berada. (Relasi: Stream 1:N Overlay)"
+        },
+        "name": {
+          "type": "string",
+          "description": "Nama deskriptif untuk overlay (misalnya, 'Logo Perusahaan', 'Ticker Berita Terbaru')."
+        },
+        "type": {
+          "type": "string",
+          "description": "Jenis overlay (misalnya, 'text', 'image', 'logo', 'ticker')."
+        },
+        "content": {
+          "type": "string",
+          "description": "Konten sebenarnya untuk overlay (teks untuk 'text'/'ticker', URL gambar untuk 'image'/'logo'). Jika berupa URL, gunakan format 'uri'."
+        },
+        "positionX": {
+          "type": "number",
+          "description": "Koordinat X (horizontal) untuk penempatan overlay pada kanvas."
+        },
+        "positionY": {
+          "type": "number",
+          "description": "Koordinat Y (vertikal) untuk penempatan overlay pada kanvas."
+        },
+        "width": {
+          "type": "number",
+          "description": "Lebar overlay."
+        },
+        "height": {
+          "type": "number",
+          "description": "Tinggi overlay."
+        },
+        "rotation": {
+          "type": "number",
+          "description": "Sudut rotasi overlay dalam derajat."
+        },
+        "opacity": {
+          "type": "number",
+          "description": "Nilai opasitas overlay (0.0 hingga 1.0)."
+        },
+        "layerOrder": {
+          "type": "number",
+          "description": "Indeks Z atau urutan layer untuk rendering overlay."
+        },
+        "fontFamily": {
+          "type": "string",
+          "description": "Family font untuk overlay berbasis teks."
+        },
+        "fontSize": {
+          "type": "number",
+          "description": "Ukuran font untuk overlay berbasis teks."
+        },
+        "textColor": {
+          "type": "string",
+          "description": "Kode warna heksadesimal untuk teks pada overlay."
+        },
+        "backgroundColor": {
+          "type": "string",
+          "description": "Kode warna heksadesimal untuk latar belakang beberapa jenis overlay."
+        },
+        "aiSuggestionEnabled": {
+          "type": "boolean",
+          "description": "Menunjukkan apakah saran konten AI diaktifkan untuk overlay ini."
+        },
+        "aiPrompt": {
+          "type": "string",
+          "description": "Prompt yang digunakan untuk pembuatan konten AI untuk overlay ini."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp kapan overlay dibuat.",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Timestamp kapan overlay terakhir diperbarui.",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "streamId",
+        "name",
+        "type",
+        "content",
+        "positionX",
+        "positionY",
+        "width",
+        "height",
+        "rotation",
+        "opacity",
+        "layerOrder",
+        "createdAt"
+      ]
+    },
+    "RestreamDestination": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "RestreamDestination",
+      "type": "object",
+      "description": "Merepresentasikan platform target atau URL RTMP ke mana live stream akan didorong secara bersamaan.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Pengidentifikasi unik untuk entitas RestreamDestination."
+        },
+        "streamId": {
+          "type": "string",
+          "description": "Referensi ke Stream tempat tujuan restream ini dikaitkan. (Relasi: Stream 1:N RestreamDestination)"
+        },
+        "name": {
+          "type": "string",
+          "description": "Nama yang ditentukan pengguna untuk tujuan (misalnya, 'Saluran YouTube Saya', 'Facebook Live')."
+        },
+        "platform": {
+          "type": "string",
+          "description": "Nama platform (misalnya, 'YouTube', 'Facebook', 'Kustom')."
+        },
+        "rtmpUrl": {
+          "type": "string",
+          "description": "URL ingest RTMP untuk tujuan.",
+          "format": "uri"
+        },
+        "streamKey": {
+          "type": "string",
+          "description": "Kunci stream untuk tujuan ini. Meskipun ini sensitif, ini diperlukan untuk fungsionalitas RTMP dan diasumsikan akan ditangani dengan aman di lapisan aplikasi (misalnya, dienkripsi saat disimpan)."
+        },
+        "isEnabled": {
+          "type": "boolean",
+          "description": "Menunjukkan apakah tujuan ini saat ini aktif untuk restreaming."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp kapan tujuan restream ditambahkan.",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Timestamp kapan tujuan restream terakhir diperbarui.",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "streamId",
+        "name",
+        "platform",
+        "rtmpUrl",
+        "streamKey",
+        "isEnabled",
+        "createdAt"
+      ]
+    }
+  },
+  "auth": {
+    "providers": [
+      "password",
+      "anonymous"
+    ]
+  },
+  "firestore": {
+    "structure": [
+      {
+        "path": "/users/{userId}",
+        "definition": {
+          "entityName": "UserProfile",
+          "schema": {
+            "$ref": "#/backend/entities/UserProfile"
+          },
+          "description": "Menyimpan profil pengguna operator. Dokumen ini dimiliki langsung oleh pengguna yang diautentikasi. `userId` harus cocok dengan `request.auth.uid`."
+        }
+      },
+      {
+        "path": "/users/{userId}/streams/{streamId}",
+        "definition": {
+          "entityName": "Stream",
+          "schema": {
+            "$ref": "#/backend/entities/Stream"
+          },
+          "description": "Menyimpan konfigurasi dan status untuk setiap sesi live stream. Termasuk denormalized 'operatorId' yang harus cocok dengan '{userId}' di jalur dan 'request.auth.uid' untuk otorisasi kemandirian.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "Pengidentifikasi unik untuk operator pemilik stream ini."
+            },
+            {
+              "name": "streamId",
+              "description": "Pengidentifikasi unik untuk stream ini."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/users/{userId}/streams/{streamId}/scenes/{sceneId}",
+        "definition": {
+          "entityName": "Scene",
+          "schema": {
+            "$ref": "#/backend/entities/Scene"
+          },
+          "description": "Menyimpan definisi tata letak scene untuk stream tertentu. Termasuk denormalized 'operatorId' dan 'streamId' untuk otorisasi kemandirian.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "Pengidentifikasi unik untuk operator pemilik scene ini."
+            },
+            {
+              "name": "streamId",
+              "description": "Pengidentifikasi unik untuk stream induk scene ini."
+            },
+            {
+              "name": "sceneId",
+              "description": "Pengidentifikasi unik untuk scene ini."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/users/{userId}/streams/{streamId}/overlays/{overlayId}",
+        "definition": {
+          "entityName": "Overlay",
+          "schema": {
+            "$ref": "#/backend/entities/Overlay"
+          },
+          "description": "Menyimpan definisi overlay grafis yang dapat digunakan dalam scene. Termasuk denormalized 'operatorId' dan 'streamId' untuk otorisasi kemandirian.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "Pengidentifikasi unik untuk operator pemilik overlay ini."
+            },
+            {
+              "name": "streamId",
+              "description": "Pengidentifikasi unik untuk stream induk overlay ini."
+            },
+            {
+              "name": "overlayId",
+              "description": "Pengidentifikasi unik untuk overlay ini."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/users/{userId}/streams/{streamId}/restreamDestinations/{destinationId}",
+        "definition": {
+          "entityName": "RestreamDestination",
+          "schema": {
+            "$ref": "#/backend/entities/RestreamDestination"
+          },
+          "description": "Menyimpan konfigurasi tujuan restream untuk stream tertentu. Termasuk denormalized 'operatorId' dan 'streamId' untuk otorisasi kemandirian.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "Pengidentifikasi unik untuk operator pemilik tujuan restream ini."
+            },
+            {
+              "name": "streamId",
+              "description": "Pengidentifikasi unik untuk stream induk tujuan restream ini."
+            },
+            {
+              "name": "destinationId",
+              "description": "Pengidentifikasi unik untuk tujuan restream ini."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/users/{userId}/streams/{streamId}/webrtcSignaling/{signalingDocId}",
+        "definition": {
+          "entityName": "WebRTCSignaling",
+          "schema": {
+            "$ref": "#/backend/entities/WebRTCSignaling"
+          },
+          "description": "Digunakan untuk pertukaran sinyal WebRTC (SDP, kandidat ICE) antara operator dan publisher. Termasuk denormalized 'operatorId' dan 'streamId' untuk otorisasi kemandirian.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "Pengidentifikasi unik untuk operator pemilik data signaling ini."
+            },
+            {
+              "name": "streamId",
+              "description": "Pengidentifikasi unik untuk stream induk data signaling ini."
+            },
+            {
+              "name": "signalingDocId",
+              "description": "Pengidentifikasi unik untuk dokumen signaling WebRTC."
+            }
+          ]
+        }
+      }
+    ],
+    "reasoning": "Struktur data Firestore ini dirancang untuk mendukung sistem ruang kontrol live streaming yang aman, skalabel, dan mudah di-debug. Prinsip utama yang diterapkan adalah Authorization Independence (Independensi Otorisasi) dan Structural Segregation (Segregasi Struktural) untuk memastikan aturan keamanan yang sederhana dan kuat.\n\n1.  **Independensi Otorisasi melalui Denormalisasi:**\n    *   Setiap dokumen yang memerlukan otorisasi berdasarkan kepemilikan operator akan menyertakan `operatorId` yang didenormalisasi. Ini berarti dokumen `Stream`, `Scene`, `Overlay`, `RestreamDestination`, dan `WebRTCSignaling` semuanya akan memiliki bidang `operatorId` yang secara eksplisit menyimpan UID operator pemiliknya.\n    *   `operatorId` di setiap dokumen sub-koleksi akan dicocokkan dengan `request.auth.uid` dan dengan `{userId}` di jalur. Ini menghilangkan kebutuhan untuk panggilan `get()` yang mahal dan tidak atomik dalam aturan keamanan untuk memeriksa kepemilikan dokumen induk. Misalnya, untuk mengakses `Scene`, aturan keamanan hanya perlu memverifikasi `request.auth.uid == resource.data.operatorId` dan `request.auth.uid == userId` dari jalur.\n\n2.  **Segregasi Struktural (Homogeneous Security Posture):**\n    *   Semua data yang terkait dengan satu operator (profil, stream, scene, overlay, restream destinations, dan data signaling WebRTC) disimpan di bawah jalur `/users/{userId}`. Ini memastikan bahwa semua dokumen di jalur tersebut memiliki postur keamanan yang seragam: hanya dapat diakses oleh operator yang diidentifikasi oleh `{userId}`.\n    *   Pendekatan ini menyederhanakan aturan keamanan secara drastis karena kompleksitas dipindahkan dari logika aturan ke struktur database. Misalnya, tidak ada pencampuran stream publik dan privat dalam koleksi yang sama, karena semua stream diasumsikan privat untuk operatornya.\n\n3.  **Dukungan QAPs (Query/Authorization Patterns):**\n    *   **Pencarian (List Operations):** Karena `operatorId` didenormalisasi ke dalam setiap dokumen dan cocok dengan `{userId}` di jalur, operasi `list` di sub-koleksi mana pun (misalnya, `/users/{userId}/streams/{streamId}/scenes`) dapat diamankan secara efisien. Aturan keamanan dapat dengan mudah memverifikasi `request.auth.uid == userId` untuk otorisasi akses daftar, memastikan bahwa operator hanya dapat melihat sumber daya mereka sendiri. Filter keamanan diterapkan secara intrinsik oleh struktur jalur dan data yang didenormalisasi, mematuhi prinsip bahwa 'aturan bukanlah filter'.\n    *   **Operasi Tunggal (Get, Create, Update, Delete):** Untuk operasi dokumen tunggal, aturan keamanan dapat memverifikasi `request.auth.uid == resource.data.operatorId` (untuk `create`, `update`, `delete`) atau `request.auth.uid == resource.data.operatorId` dan `request.auth.uid == userId` (untuk `read`), yang sangat cepat karena semua informasi otorisasi ada dalam dokumen itu sendiri atau jalurnya.\n\n4.  **Model Akses (Path-Based Ownership):**\n    *   Penggunaan jalur hierarkis seperti `/users/{userId}/streams/{streamId}/scenes/{sceneId}` secara langsung menyematkan kepemilikan dalam struktur data. Ini adalah pola yang sangat aman dan mudah dimengerti, membuat aturan keamanan berbasis kepemilikan menjadi lugas dan efisien.\n\nStruktur ini memastikan bahwa setiap operasi di Firestore dapat diverifikasi dengan cepat dan aman tanpa perlu melakukan lookup dokumen tambahan, yang sangat penting untuk aplikasi real-time seperti ruang kontrol streaming."
+  }
+}
