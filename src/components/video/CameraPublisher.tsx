@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useUser, useFirestore, useMemoFirebase, useAuth } from "@/firebase";
-import { doc, onSnapshot, setDoc, collection, addDoc, getDocs, writeBatch } from "firebase/firestore";
+import { doc, onSnapshot, setDoc, collection, addDoc, getDocs, writeBatch, Unsubscribe } from "firebase/firestore";
 import { useToast } from "@/hooks/use-toast";
 import { Loader2, Video, VideoOff } from "lucide-react";
 import { signInAnonymously } from "firebase/auth";
@@ -16,7 +16,6 @@ const stunServers = {
 
 export function CameraPublisher({ userId, streamId }: { userId: string, streamId: string }) {
   const localVideoRef = useRef<HTMLVideoElement>(null);
-  const pcRef = useRef<RTCPeerConnection | null>(null);
   const auth = useAuth();
   const { user, isUserLoading } = useUser();
   const db = useFirestore();
@@ -56,73 +55,81 @@ export function CameraPublisher({ userId, streamId }: { userId: string, streamId
   useEffect(() => {
     if (!user || !db || !controlSignalingRef || !cameraSignalingRef || !cameraIceCandidatesRef || !controlIceCandidatesRef) return;
 
-    let isCancelled = false;
+    let isEffectActive = true;
     const pc = new RTCPeerConnection(stunServers);
-    pcRef.current = pc;
     
-    setConnectionState(pc.connectionState);
     pc.onconnectionstatechange = () => {
-        if (isCancelled) return;
-        setConnectionState(pc.connectionState);
+        if (isEffectActive) {
+            setConnectionState(pc.connectionState);
+        }
     };
+    
+    let unsubscribers: Unsubscribe[] = [];
 
     const setupConnection = async () => {
+        // 1. Cleanup old signaling data for this camera
         const batch = writeBatch(db);
         batch.delete(cameraSignalingRef);
         const iceSnapshot = await getDocs(cameraIceCandidatesRef);
-        if(isCancelled) return;
+        if(!isEffectActive) return;
         iceSnapshot.forEach(doc => batch.delete(doc.ref));
         await batch.commit();
-        if(isCancelled) return;
+        if(!isEffectActive) return;
         
+        // 2. Get Media Stream
         try {
             const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-            if(isCancelled) {
+            if(!isEffectActive) {
               stream.getTracks().forEach(track => track.stop());
               return;
             };
-            setHasPermission(true);
+            if (isEffectActive) setHasPermission(true);
             if (localVideoRef.current) {
                 localVideoRef.current.srcObject = stream;
             }
             stream.getTracks().forEach(track => pc.addTrack(track, stream));
         } catch (err) {
-            if(isCancelled) return;
-            setHasPermission(false);
-            console.error("Gagal mendapatkan media:", err);
-            toast({ variant: 'destructive', title: 'Akses Kamera Ditolak', description: 'Izinkan akses kamera dan mikrofon.' });
+            if(isEffectActive) {
+                setHasPermission(false);
+                console.error("Gagal mendapatkan media:", err);
+                toast({ variant: 'destructive', title: 'Akses Kamera Ditolak', description: 'Izinkan akses kamera dan mikrofon.' });
+            }
             return;
         }
 
+        // 3. Setup local ICE listener
         pc.onicecandidate = event => {
-            if (isCancelled || !event.candidate) return;
-            addDoc(cameraIceCandidatesRef, event.candidate.toJSON());
+            if (isEffectActive && event.candidate) {
+                addDoc(cameraIceCandidatesRef, event.candidate.toJSON());
+            }
         };
         
+        // 4. Listen for remote ICE candidates
         const unsubscribeRemoteIce = onSnapshot(controlIceCandidatesRef, (snapshot) => {
-            if(isCancelled) return;
+            if(!isEffectActive) return;
             snapshot.docChanges().forEach((change) => {
-                if (change.type === 'added') {
-                    if (pc.signalingState === 'closed') return;
+                if (change.type === 'added' && pc.signalingState !== 'closed') {
                     const candidate = new RTCIceCandidate(change.doc.data());
                     pc.addIceCandidate(candidate).catch(e => console.error("Publisher: Error adding ICE candidate: ", e));
                 }
             });
         });
+        unsubscribers.push(unsubscribeRemoteIce);
 
+        // 5. Listen for the offer and create answer
         const unsubscribeSignaling = onSnapshot(controlSignalingRef, async (snapshot) => {
-          if (isCancelled || pc.signalingState === 'closed') return;
+          if (!isEffectActive || pc.signalingState === 'closed' || pc.currentRemoteDescription) return;
           const data = snapshot.data();
-          if (data?.offer && !pc.currentRemoteDescription) {
+          if (data?.offer) {
             try {
                 await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
-                if(isCancelled) return;
+                if(!isEffectActive) return;
 
                 const answerDescription = await pc.createAnswer();
-                if(isCancelled) return;
+                if(!isEffectActive) return;
 
                 await pc.setLocalDescription(answerDescription);
-                if(isCancelled) return;
+                if(!isEffectActive) return;
 
                 const answer = {
                     type: answerDescription.type,
@@ -131,32 +138,25 @@ export function CameraPublisher({ userId, streamId }: { userId: string, streamId
 
                 await setDoc(cameraSignalingRef, { answer }, { merge: true });
             } catch(e) {
-                if (!isCancelled) {
+                if (isEffectActive) {
                     console.error("Gagal membuat answer:", e);
                     toast({ variant: 'destructive', title: 'Gagal Menjawab', description: 'Tidak dapat membuat answer WebRTC.' });
                 }
             }
           }
         });
-
-        return () => {
-            unsubscribeSignaling();
-            unsubscribeRemoteIce();
-        }
+        unsubscribers.push(unsubscribeSignaling);
     };
     
-    const unsubscribePromise = setupConnection();
+    setupConnection();
 
     return () => {
-        isCancelled = true;
-        unsubscribePromise.then(unsub => unsub && unsub());
-
-        if (pc.signalingState !== 'closed') {
-          pc.close();
-        }
+        isEffectActive = false;
         
-        if (pcRef.current === pc) {
-            pcRef.current = null;
+        unsubscribers.forEach(unsub => unsub());
+
+        if (pc.connectionState !== 'closed') {
+          pc.close();
         }
 
         if(localVideoRef.current?.srcObject){
@@ -165,7 +165,7 @@ export function CameraPublisher({ userId, streamId }: { userId: string, streamId
             localVideoRef.current.srcObject = null;
         }
     }
-  }, [user, db, controlSignalingRef, cameraSignalingRef, cameraIceCandidatesRef, controlIceCandidatesRef, toast]);
+  }, [user, db, controlSignalingRef, cameraSignalingRef, cameraIceCandidatesRef, controlIceCandidatesRef, toast, userId, streamId]);
   
   if (isUserLoading || !user) {
      return (

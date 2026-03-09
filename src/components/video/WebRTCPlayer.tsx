@@ -5,7 +5,7 @@ import { useToast } from '@/hooks/use-toast';
 import { CameraOff, Loader2 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { useUser, useFirestore, useMemoFirebase } from '@/firebase';
-import { doc, onSnapshot, setDoc, collection, addDoc, getDocs, writeBatch } from 'firebase/firestore';
+import { doc, onSnapshot, setDoc, collection, addDoc, getDocs, writeBatch, Unsubscribe } from 'firebase/firestore';
 
 // Konfigurasi STUN server Google
 const stunServers = {
@@ -17,7 +17,6 @@ const stunServers = {
 
 export function WebRTCPlayer() {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const pcRef = useRef<RTCPeerConnection | null>(null);
   const { activeStreamId } = useApp();
   const { user } = useUser();
   const db = useFirestore();
@@ -46,16 +45,18 @@ export function WebRTCPlayer() {
 
 
   useEffect(() => {
-    if (!user || !activeStreamId || !db || !controlSignalingRef || !cameraSignalingRef || !controlIceCandidatesRef || !cameraIceCandidatesRef) return;
+    if (!user || !activeStreamId || !db || !controlSignalingRef || !cameraSignalingRef || !controlIceCandidatesRef || !cameraIceCandidatesRef) {
+      setConnectionState('closed');
+      return;
+    };
 
-    let isCancelled = false;
+    let isEffectActive = true;
     const pc = new RTCPeerConnection(stunServers);
-    pcRef.current = pc;
 
-    setConnectionState(pc.connectionState);
     pc.onconnectionstatechange = () => {
-      if (isCancelled) return;
-      setConnectionState(pc.connectionState);
+      if (isEffectActive) {
+        setConnectionState(pc.connectionState);
+      }
     };
 
     const remoteStream = new MediaStream();
@@ -68,49 +69,61 @@ export function WebRTCPlayer() {
         remoteStream.addTrack(track);
       });
     };
+
+    let unsubscribers: Unsubscribe[] = [];
     
     const setupConnection = async () => {
+        // 1. Cleanup old signaling data
         const batch = writeBatch(db);
         batch.delete(controlSignalingRef);
         batch.delete(cameraSignalingRef);
         const controlIceSnapshot = await getDocs(controlIceCandidatesRef);
-        if (isCancelled) return;
+        if (!isEffectActive) return;
         controlIceSnapshot.forEach(doc => batch.delete(doc.ref));
         const cameraIceSnapshot = await getDocs(cameraIceCandidatesRef);
-        if (isCancelled) return;
+        if (!isEffectActive) return;
         cameraIceSnapshot.forEach(doc => batch.delete(doc.ref));
         await batch.commit();
-        if (isCancelled) return;
+        if (!isEffectActive) return;
 
+        // 2. Setup ICE candidate listener for this peer
         pc.onicecandidate = event => {
-            if (isCancelled || !event.candidate) return;
-            addDoc(controlIceCandidatesRef, event.candidate.toJSON());
+            if (isEffectActive && event.candidate) {
+                addDoc(controlIceCandidatesRef, event.candidate.toJSON());
+            }
         };
         
+        // 3. Listen for remote ICE candidates
         const unsubscribeRemoteIce = onSnapshot(cameraIceCandidatesRef, (snapshot) => {
-            if (isCancelled) return;
+            if (!isEffectActive) return;
             snapshot.docChanges().forEach((change) => {
-                if (change.type === 'added') {
-                    if (pc.signalingState === 'closed') return;
+                if (change.type === 'added' && pc.signalingState !== 'closed') {
                     const candidate = new RTCIceCandidate(change.doc.data());
                     pc.addIceCandidate(candidate).catch(e => console.error("Player: Error adding ICE candidate", e));
                 }
             });
         });
+        unsubscribers.push(unsubscribeRemoteIce);
 
+        // 4. Listen for the answer
         const unsubscribeAnswer = onSnapshot(cameraSignalingRef, (snapshot) => {
-            if (isCancelled || pc.signalingState === 'closed') return;
+            if (!isEffectActive || pc.signalingState === 'closed' || pc.currentRemoteDescription) return;
             const data = snapshot.data();
-            if (!pc.currentRemoteDescription && data?.answer) {
+            if (data?.answer) {
                 const answerDescription = new RTCSessionDescription(data.answer);
                 pc.setRemoteDescription(answerDescription).catch(e => console.error("Player: Error setting remote description", e));
             }
         });
+        unsubscribers.push(unsubscribeAnswer);
 
+        // 5. Create and send offer
         try {
-            if (pc.signalingState !== 'stable') return;
+            // This check is important. An offer can only be created from a 'stable' state.
+            if (pc.signalingState !== 'stable') {
+                return;
+            }
             const offerDescription = await pc.createOffer();
-            if (isCancelled) return;
+            if (!isEffectActive) return;
             await pc.setLocalDescription(offerDescription);
             
             const offer = {
@@ -120,33 +133,25 @@ export function WebRTCPlayer() {
             
             await setDoc(controlSignalingRef, { offer });
         } catch(e) {
-            if (!isCancelled) {
+            if (isEffectActive) {
                 console.error("Gagal membuat offer: ", e);
                 toast({ variant: 'destructive', title: 'Gagal Memulai Stream', description: 'Tidak dapat membuat offer WebRTC.' });
             }
         }
-
-        return () => {
-            unsubscribeRemoteIce();
-            unsubscribeAnswer();
-        }
     }
     
-    const unsubscribePromise = setupConnection();
+    setupConnection();
 
     return () => {
-      isCancelled = true;
-      unsubscribePromise.then(unsub => unsub && unsub());
+      isEffectActive = false;
       
-      if (pc.signalingState !== 'closed') {
+      unsubscribers.forEach(unsub => unsub());
+
+      if (pc.connectionState !== 'closed') {
         pc.close();
       }
-      
-      if (pcRef.current === pc) {
-        pcRef.current = null;
-      }
 
-      if(videoRef.current) {
+      if(videoRef.current?.srcObject) {
         const stream = videoRef.current.srcObject as MediaStream;
         stream?.getTracks().forEach(track => track.stop());
         videoRef.current.srcObject = null;
