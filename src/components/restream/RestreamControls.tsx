@@ -57,7 +57,7 @@ export function RestreamControls() {
         </CardTitle>
         <Button size="sm" onClick={handleToggleAll}>
           {destinations.some(d => d.streaming) ? <StopCircle className="mr-2 h-4 w-4" /> : <Play className="mr-2 h-4 w-4" />}
-          {destinations.some(d => d.streaming) ? 'Stop All' : 'Start All'}
+          {destinations.some(d => d.streaming) ? 'Hentikan Semua' : 'Mulai Semua'}
         </Button>
       </CardHeader>
       <CardContent className="flex-1 space-y-4 overflow-hidden">
@@ -83,11 +83,11 @@ export function RestreamControls() {
         </ScrollArea>
         <Separator />
         <div className="space-y-2">
-          <p className="text-sm font-medium">Add Destination</p>
+          <p className="text-sm font-medium">Tambah Tujuan</p>
           <div className="flex gap-2">
             <Input placeholder="Platform (e.g., Twitch)" value={newPlatform} onChange={(e) => setNewPlatform(e.target.value)} />
-            <Input placeholder="RTMP URL" value={newUrl} onChange={(e) => setNewUrl(e.target.value)} />
-            <Button onClick={handleAddDestination}>Add</Button>
+            <Input placeholder="URL RTMP" value={newUrl} onChange={(e) => setNewUrl(e.target.value)} />
+            <Button onClick={handleAddDestination}>Tambah</Button>
           </div>
         </div>
       </CardContent>

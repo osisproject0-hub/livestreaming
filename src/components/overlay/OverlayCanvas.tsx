@@ -1,7 +1,11 @@
 "use client";
 
-import { useStreamStore, type Overlay } from '@/store/streamStore';
+import { useAppStore } from '@/store/appStore';
 import React, { useRef, useEffect, useState } from 'react';
+import { useCollection, useFirestore, useMemoFirebase, useUser } from '@/firebase';
+import { collection, query, where } from 'firebase/firestore';
+import type { Overlay } from '@/data/types';
+
 
 const FONT_CACHE = new Map<string, FontFace>();
 
@@ -17,21 +21,32 @@ async function loadFont(fontFamily: string, weight: string | number = 400): Prom
     document.fonts.add(font);
     FONT_CACHE.set(fontKey, font);
   } catch (e) {
-    console.error(`Failed to load font: ${fontFamily}`, e);
+    console.error(`Gagal memuat font: ${fontFamily}`, e);
   }
 }
 
 export function OverlayCanvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const { scenes, activeSceneId, selectedOverlayId, setSelectedOverlayId } = useStreamStore();
+  const { activeSceneId, selectedOverlayId, setSelectedOverlayId, activeStreamId } = useAppStore();
+  const { user } = useUser();
+  const db = useFirestore();
+
   const [images, setImages] = useState<Map<string, HTMLImageElement>>(new Map());
   const [tickerOffsets, setTickerOffsets] = useState<Map<string, number>>(new Map());
 
-  const activeScene = scenes.find(s => s.id === activeSceneId);
-  const overlays = activeScene?.overlays || [];
+  const overlaysQuery = useMemoFirebase(() => 
+      user && activeStreamId && activeSceneId 
+          ? query(
+              collection(db, 'users', user.uid, 'streams', activeStreamId, 'overlays'),
+              where('sceneId', '==', activeSceneId)
+            ) 
+          : null, 
+  [db, user, activeStreamId, activeSceneId]);
+
+  const { data: overlays } = useCollection<Overlay>(overlaysQuery);
 
   useEffect(() => {
-    const imageOverlays = overlays.filter(o => o.type === 'image' || o.type === 'logo');
+    const imageOverlays = overlays?.filter(o => o.type === 'image' || o.type === 'logo') || [];
     imageOverlays.forEach(overlay => {
       if (!images.has(overlay.content) && overlay.content) {
         const img = new Image();
@@ -54,7 +69,9 @@ export function OverlayCanvas() {
     const render = async () => {
       context.clearRect(0, 0, canvas.width, canvas.height);
 
-      for (const overlay of overlays.filter(o => o.visible)) {
+      const visibleOverlays = overlays?.filter(o => o.visible) || [];
+
+      for (const overlay of visibleOverlays) {
         context.save();
         context.globalAlpha = overlay.opacity;
         
@@ -123,13 +140,13 @@ export function OverlayCanvas() {
 
   const handleCanvasClick = (event: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas || !overlays) return;
     const rect = canvas.getBoundingClientRect();
     const x = (event.clientX - rect.left) * (canvas.width / rect.width);
     const y = (event.clientY - rect.top) * (canvas.height / rect.height);
 
     const clickedOverlay = [...overlays].reverse().find(o => 
-      x >= o.x && x <= o.x + o.width && y >= o.y && y <= o.y + o.height
+      o.visible && x >= o.x && x <= o.x + o.width && y >= o.y && y <= o.y + o.height
     );
 
     setSelectedOverlayId(clickedOverlay ? clickedOverlay.id : null);

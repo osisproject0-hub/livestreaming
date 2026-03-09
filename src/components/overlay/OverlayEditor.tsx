@@ -9,26 +9,49 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Separator } from "@/components/ui/separator";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
-import { useStreamStore, type Overlay, type OverlayType } from "@/store/streamStore";
-import { Layers, Plus, Trash2, Image as ImageIcon, Pilcrow, Tally1, Star } from "lucide-react";
+import { useAppStore } from "@/store/appStore";
+import { Layers, Plus, Trash2, Image as ImageIcon, Pilcrow, Tally1, Star, Loader2 } from "lucide-react";
 import { AIGenerator } from "./AIGenerator";
+import { useCollection, useFirestore, useMemoFirebase, useUser } from "@/firebase";
+import { collection, query, where } from "firebase/firestore";
+import type { Overlay, OverlayType } from "@/data/types";
+import { addOverlay, deleteOverlay, updateOverlay } from "@/data/mutations";
 
 export function OverlayEditor() {
-  const { scenes, activeSceneId, selectedOverlayId, addOverlay, updateOverlay, deleteOverlay, setSelectedOverlayId } = useStreamStore();
+  const { user } = useUser();
+  const db = useFirestore();
+  const { activeSceneId, selectedOverlayId, setSelectedOverlayId, activeStreamId } = useAppStore();
 
-  const activeScene = scenes.find(s => s.id === activeSceneId);
-  const overlays = activeScene?.overlays || [];
-  const selectedOverlay = overlays.find(o => o.id === selectedOverlayId);
+  const overlaysQuery = useMemoFirebase(() => 
+      user && activeStreamId && activeSceneId 
+          ? query(
+              collection(db, 'users', user.uid, 'streams', activeStreamId, 'overlays'),
+              where('sceneId', '==', activeSceneId)
+            ) 
+          : null, 
+  [db, user, activeStreamId, activeSceneId]);
+
+  const { data: overlays, isLoading } = useCollection<Overlay>(overlaysQuery);
+
+  const selectedOverlay = overlays?.find(o => o.id === selectedOverlayId);
 
   const handleAddOverlay = (type: OverlayType) => {
-    if (activeSceneId) {
-      addOverlay(activeSceneId, type);
+    if (user && activeStreamId && activeSceneId) {
+      addOverlay(db, user.uid, activeStreamId, activeSceneId, type);
     }
   };
 
   const handleUpdate = (id: string, newProps: Partial<Overlay>) => {
-    updateOverlay({ id, ...newProps });
+    if(user && activeStreamId) {
+        updateOverlay(db, user.uid, activeStreamId, id, newProps);
+    }
   };
+
+  const handleDelete = (id: string) => {
+      if (user && activeStreamId) {
+          deleteOverlay(db, user.uid, activeStreamId, id);
+      }
+  }
   
   const handleSelectSuggestion = (suggestion: string) => {
     if (selectedOverlay) {
@@ -52,15 +75,15 @@ export function OverlayEditor() {
         <CardHeader className="flex-row items-center justify-between">
             <CardTitle className="flex items-center gap-2 text-lg">
                 <Layers className="h-5 w-5" />
-                Overlays
+                Overlay
             </CardTitle>
-            <Select onValueChange={(v) => handleAddOverlay(v as OverlayType)}>
+            <Select onValueChange={(v) => handleAddOverlay(v as OverlayType)} disabled={!activeSceneId}>
               <SelectTrigger className="w-auto gap-2">
-                <Plus className="h-4 w-4" /> Add
+                <Plus className="h-4 w-4" /> Tambah
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="text">Text</SelectItem>
-                <SelectItem value="image">Image</SelectItem>
+                <SelectItem value="text">Teks</SelectItem>
+                <SelectItem value="image">Gambar</SelectItem>
                 <SelectItem value="logo">Logo</SelectItem>
                 <SelectItem value="ticker">Ticker</SelectItem>
               </SelectContent>
@@ -68,8 +91,11 @@ export function OverlayEditor() {
         </CardHeader>
         <Separator/>
         <ScrollArea className="h-[calc(100%-81px)]">
+            {isLoading && <div className="flex justify-center p-4"><Loader2 className="animate-spin" /></div>}
+            {!isLoading && !activeSceneId && <p className="p-4 text-center text-sm text-muted-foreground">Pilih sebuah scene.</p>}
+            {!isLoading && activeSceneId && !overlays?.length && <p className="p-4 text-center text-sm text-muted-foreground">Belum ada overlay.</p>}
             <div className="p-4 space-y-2">
-            {overlays.map(overlay => (
+            {overlays?.map(overlay => (
                 <div key={overlay.id} onClick={() => setSelectedOverlayId(overlay.id)} className={`flex items-center justify-between p-2 rounded-md cursor-pointer border ${selectedOverlayId === overlay.id ? 'border-primary bg-secondary' : 'hover:bg-secondary'}`}>
                     <div className="flex items-center gap-2">
                       <OverlayIcon type={overlay.type} />
@@ -77,7 +103,7 @@ export function OverlayEditor() {
                     </div>
                     <div className="flex items-center gap-2">
                         <Switch checked={overlay.visible} onCheckedChange={(c) => handleUpdate(overlay.id, { visible: c })} className="h-5 w-9 data-[state=checked]:bg-accent data-[state=unchecked]:bg-muted" />
-                        <Button variant="ghost" size="icon" className="h-6 w-6" onClick={(e) => {e.stopPropagation(); deleteOverlay(overlay.id)}}>
+                        <Button variant="ghost" size="icon" className="h-6 w-6" onClick={(e) => {e.stopPropagation(); handleDelete(overlay.id)}}>
                             <Trash2 className="h-4 w-4 text-destructive"/>
                         </Button>
                     </div>
@@ -89,7 +115,7 @@ export function OverlayEditor() {
       <div className="w-2/3">
         <CardHeader>
           <CardTitle className="text-lg">
-            {selectedOverlay ? `Edit: ${selectedOverlay.name}` : 'Properties'}
+            {selectedOverlay ? `Edit: ${selectedOverlay.name}` : 'Properti'}
           </CardTitle>
         </CardHeader>
         <Separator/>
@@ -97,41 +123,41 @@ export function OverlayEditor() {
             {selectedOverlay ? (
               <CardContent className="grid grid-cols-2 gap-x-6 gap-y-4 p-4">
                 <div className="space-y-2">
-                  <Label htmlFor="name">Name</Label>
+                  <Label htmlFor="name">Nama</Label>
                   <Input id="name" value={selectedOverlay.name} onChange={e => handleUpdate(selectedOverlay.id, { name: e.target.value })} />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="opacity">Opacity</Label>
+                  <Label htmlFor="opacity">Opasitas</Label>
                   <Slider id="opacity" value={[selectedOverlay.opacity]} onValueChange={v => handleUpdate(selectedOverlay.id, { opacity: v[0] })} max={1} step={0.01} />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="x">Position X</Label>
+                  <Label htmlFor="x">Posisi X</Label>
                   <Input id="x" type="number" value={selectedOverlay.x} onChange={e => handleUpdate(selectedOverlay.id, { x: parseInt(e.target.value) })} />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="y">Position Y</Label>
+                  <Label htmlFor="y">Posisi Y</Label>
                   <Input id="y" type="number" value={selectedOverlay.y} onChange={e => handleUpdate(selectedOverlay.id, { y: parseInt(e.target.value) })} />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="width">Width</Label>
+                  <Label htmlFor="width">Lebar</Label>
                   <Input id="width" type="number" value={selectedOverlay.width} onChange={e => handleUpdate(selectedOverlay.id, { width: parseInt(e.target.value) })} />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="height">Height</Label>
+                  <Label htmlFor="height">Tinggi</Label>
                   <Input id="height" type="number" value={selectedOverlay.height} onChange={e => handleUpdate(selectedOverlay.id, { height: parseInt(e.target.value) })} />
                 </div>
                 {(selectedOverlay.type === 'text' || selectedOverlay.type === 'ticker') && (
                   <>
                     <div className="col-span-2 space-y-2">
-                      <Label htmlFor="content">Content</Label>
+                      <Label htmlFor="content">Konten</Label>
                       <Input id="content" value={selectedOverlay.content} onChange={e => handleUpdate(selectedOverlay.id, { content: e.target.value })} />
                     </div>
                     <div className="space-y-2">
-                      <Label htmlFor="fontSize">Font Size</Label>
+                      <Label htmlFor="fontSize">Ukuran Font</Label>
                       <Input id="fontSize" type="number" value={selectedOverlay.fontSize} onChange={e => handleUpdate(selectedOverlay.id, { fontSize: parseInt(e.target.value) })} />
                     </div>
                     <div className="space-y-2">
-                      <Label htmlFor="color">Color</Label>
+                      <Label htmlFor="color">Warna</Label>
                       <Input id="color" type="color" value={selectedOverlay.color} onChange={e => handleUpdate(selectedOverlay.id, { color: e.target.value })} className="p-1"/>
                     </div>
                      <div className="col-span-2 space-y-2">
@@ -142,14 +168,14 @@ export function OverlayEditor() {
                 )}
                 {(selectedOverlay.type === 'image' || selectedOverlay.type === 'logo') && (
                   <div className="col-span-2 space-y-2">
-                    <Label htmlFor="imageUrl">Image URL</Label>
+                    <Label htmlFor="imageUrl">URL Gambar</Label>
                     <Input id="imageUrl" value={selectedOverlay.content} onChange={e => handleUpdate(selectedOverlay.id, { content: e.target.value })} />
                   </div>
                 )}
               </CardContent>
             ) : (
                 <div className="flex h-full items-center justify-center p-4">
-                    <p className="text-muted-foreground">Select an overlay to edit its properties.</p>
+                    <p className="text-muted-foreground">Pilih sebuah overlay untuk diedit.</p>
                 </div>
             )}
         </ScrollArea>

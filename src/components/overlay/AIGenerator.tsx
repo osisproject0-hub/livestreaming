@@ -29,8 +29,8 @@ export function AIGenerator({ onSelectSuggestion }: AIGeneratorProps) {
       } else {
         toast({
           variant: 'destructive',
-          title: 'AI Suggestion Failed',
-          description: result.error || 'Could not generate suggestions.',
+          title: 'Sugesti AI Gagal',
+          description: result.error || 'Tidak dapat menghasilkan sugesti.',
         });
         setSuggestions([]);
       }
@@ -41,18 +41,18 @@ export function AIGenerator({ onSelectSuggestion }: AIGeneratorProps) {
     <div className="space-y-3">
       <div className="flex items-center gap-2">
         <Sparkles className="h-5 w-5 text-primary" />
-        <h4 className="font-semibold">AI Content Suggester</h4>
+        <h4 className="font-semibold">Sugesti Konten AI</h4>
       </div>
       <form onSubmit={handleSubmit} className="flex gap-2">
         <Input
-          placeholder="Enter a topic (e.g., 'New Product Launch')"
+          placeholder="Masukkan topik (cth: 'Peluncuran Produk Baru')"
           value={topic}
           onChange={(e) => setTopic(e.target.value)}
           disabled={isPending}
         />
         <Button type="submit" disabled={isPending || !topic}>
           {isPending ? <Loader2 className="animate-spin" /> : <Bot />}
-          <span className="sr-only">Generate</span>
+          <span className="sr-only">Hasilkan</span>
         </Button>
       </form>
       {suggestions.length > 0 && (

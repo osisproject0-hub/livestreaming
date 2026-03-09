@@ -37,11 +37,11 @@ export function PerformanceMonitor() {
 
     return (
         <div className="flex items-center gap-4 rounded-lg bg-card p-2">
-            <StatItem icon={<Timer className="h-4 w-4 text-accent" />} label="Latency" value={stats.latency.toFixed(0)} unit="ms" />
+            <StatItem icon={<Timer className="h-4 w-4 text-accent" />} label="Latensi" value={stats.latency.toFixed(0)} unit="ms" />
             <StatItem icon={<Framer className="h-4 w-4 text-accent" />} label="FPS" value={stats.fps.toFixed(0)} unit="" />
             <StatItem icon={<Signal className="h-4 w-4 text-accent" />} label="Bitrate" value={(stats.bitrate / 1000).toFixed(1)} unit="Mbps" />
-            <StatItem icon={<Cpu className="h-4 w-4 text-accent" />} label="Quality" value={stats.quality.toFixed(0)} unit="%" />
-            <StatItem icon={<Wifi className="h-4 w-4 text-destructive" />} label="Packet Loss" value={stats.packetLoss.toFixed(0)} unit="" />
+            <StatItem icon={<Cpu className="h-4 w-4 text-accent" />} label="Kualitas" value={stats.quality.toFixed(0)} unit="%" />
+            <StatItem icon={<Wifi className="h-4 w-4 text-destructive" />} label="Packet Loss" value={stats.packetLoss.toFixed(0)} unit="%" />
         </div>
     );
 }
