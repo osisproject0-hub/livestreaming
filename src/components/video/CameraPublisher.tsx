@@ -7,7 +7,6 @@ import { useToast } from "@/hooks/use-toast";
 import { Loader2, Video, VideoOff } from "lucide-react";
 import { signInAnonymously } from "firebase/auth";
 
-// Konfigurasi STUN server Google
 const stunServers = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
@@ -19,7 +18,7 @@ export function CameraPublisher({ userId, streamId }: { userId: string, streamId
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const auth = useAuth();
-  const { user, isUserLoading } = useUser(); // Used for anonymous login check
+  const { user, isUserLoading } = useUser();
   const db = useFirestore();
   const { toast } = useToast();
   const [connectionState, setConnectionState] = useState<RTCPeerConnectionState>('new');
@@ -57,44 +56,51 @@ export function CameraPublisher({ userId, streamId }: { userId: string, streamId
   useEffect(() => {
     if (!user || !db || !controlSignalingRef || !cameraSignalingRef || !cameraIceCandidatesRef || !controlIceCandidatesRef) return;
 
-    let pc = new RTCPeerConnection(stunServers);
+    let isCancelled = false;
+    const pc = new RTCPeerConnection(stunServers);
     pcRef.current = pc;
+    
     setConnectionState(pc.connectionState);
     pc.onconnectionstatechange = () => {
-        if(pc) setConnectionState(pc.connectionState);
+        if (isCancelled) return;
+        setConnectionState(pc.connectionState);
     };
 
     const setupConnection = async () => {
-        // Bersihkan data sinyal lama
         const batch = writeBatch(db);
         batch.delete(cameraSignalingRef);
         const iceSnapshot = await getDocs(cameraIceCandidatesRef);
+        if(isCancelled) return;
         iceSnapshot.forEach(doc => batch.delete(doc.ref));
         await batch.commit();
+        if(isCancelled) return;
         
-        // 1. Dapatkan media lokal
         try {
             const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+            if(isCancelled) {
+              stream.getTracks().forEach(track => track.stop());
+              return;
+            };
             setHasPermission(true);
             if (localVideoRef.current) {
                 localVideoRef.current.srcObject = stream;
             }
             stream.getTracks().forEach(track => pc.addTrack(track, stream));
         } catch (err) {
+            if(isCancelled) return;
             setHasPermission(false);
             console.error("Gagal mendapatkan media:", err);
             toast({ variant: 'destructive', title: 'Akses Kamera Ditolak', description: 'Izinkan akses kamera dan mikrofon.' });
-            return; // Stop if no media
+            return;
         }
 
-        // 2. Handle ICE candidates
         pc.onicecandidate = event => {
-            if (pc.signalingState === 'closed') return;
-            event.candidate && addDoc(cameraIceCandidatesRef, event.candidate.toJSON());
+            if (isCancelled || !event.candidate) return;
+            addDoc(cameraIceCandidatesRef, event.candidate.toJSON());
         };
         
-        // Listen for ICE candidates from the admin
         const unsubscribeRemoteIce = onSnapshot(controlIceCandidatesRef, (snapshot) => {
+            if(isCancelled) return;
             snapshot.docChanges().forEach((change) => {
                 if (change.type === 'added') {
                     if (pc.signalingState === 'closed') return;
@@ -104,19 +110,19 @@ export function CameraPublisher({ userId, streamId }: { userId: string, streamId
             });
         });
 
-        // 3. Dengarkan offer dari admin dan buat answer
         const unsubscribeSignaling = onSnapshot(controlSignalingRef, async (snapshot) => {
-          if (pc.signalingState === 'closed') return;
+          if (isCancelled || pc.signalingState === 'closed') return;
           const data = snapshot.data();
           if (data?.offer && !pc.currentRemoteDescription) {
             try {
                 await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
-                
-                if (pc.signalingState === 'closed') return;
+                if(isCancelled) return;
+
                 const answerDescription = await pc.createAnswer();
-                
-                if (pc.signalingState === 'closed') return;
+                if(isCancelled) return;
+
                 await pc.setLocalDescription(answerDescription);
+                if(isCancelled) return;
 
                 const answer = {
                     type: answerDescription.type,
@@ -125,7 +131,7 @@ export function CameraPublisher({ userId, streamId }: { userId: string, streamId
 
                 await setDoc(cameraSignalingRef, { answer }, { merge: true });
             } catch(e) {
-                if (pc.signalingState !== 'closed') {
+                if (!isCancelled) {
                     console.error("Gagal membuat answer:", e);
                     toast({ variant: 'destructive', title: 'Gagal Menjawab', description: 'Tidak dapat membuat answer WebRTC.' });
                 }
@@ -142,10 +148,13 @@ export function CameraPublisher({ userId, streamId }: { userId: string, streamId
     const unsubscribePromise = setupConnection();
 
     return () => {
+        isCancelled = true;
         unsubscribePromise.then(unsub => unsub && unsub());
-        if(pc.signalingState !== 'closed'){
-            pc.close();
+
+        if (pc.signalingState !== 'closed') {
+          pc.close();
         }
+        
         if (pcRef.current === pc) {
             pcRef.current = null;
         }

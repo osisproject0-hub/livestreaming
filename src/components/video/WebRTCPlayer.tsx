@@ -48,13 +48,14 @@ export function WebRTCPlayer() {
   useEffect(() => {
     if (!user || !activeStreamId || !db || !controlSignalingRef || !cameraSignalingRef || !controlIceCandidatesRef || !cameraIceCandidatesRef) return;
 
-    // 1. Inisialisasi Peer Connection
+    let isCancelled = false;
     const pc = new RTCPeerConnection(stunServers);
     pcRef.current = pc;
+
     setConnectionState(pc.connectionState);
-    
     pc.onconnectionstatechange = () => {
-      if (pc) setConnectionState(pc.connectionState);
+      if (isCancelled) return;
+      setConnectionState(pc.connectionState);
     };
 
     const remoteStream = new MediaStream();
@@ -69,24 +70,25 @@ export function WebRTCPlayer() {
     };
     
     const setupConnection = async () => {
-        // Bersihkan data sinyal lama
         const batch = writeBatch(db);
         batch.delete(controlSignalingRef);
         batch.delete(cameraSignalingRef);
         const controlIceSnapshot = await getDocs(controlIceCandidatesRef);
+        if (isCancelled) return;
         controlIceSnapshot.forEach(doc => batch.delete(doc.ref));
         const cameraIceSnapshot = await getDocs(cameraIceCandidatesRef);
+        if (isCancelled) return;
         cameraIceSnapshot.forEach(doc => batch.delete(doc.ref));
         await batch.commit();
+        if (isCancelled) return;
 
-        // 2. Handle ICE candidates
         pc.onicecandidate = event => {
-            if (pc.signalingState === 'closed') return;
-            event.candidate && addDoc(controlIceCandidatesRef, event.candidate.toJSON());
+            if (isCancelled || !event.candidate) return;
+            addDoc(controlIceCandidatesRef, event.candidate.toJSON());
         };
         
-        // Dengarkan ICE candidates dari kamera
         const unsubscribeRemoteIce = onSnapshot(cameraIceCandidatesRef, (snapshot) => {
+            if (isCancelled) return;
             snapshot.docChanges().forEach((change) => {
                 if (change.type === 'added') {
                     if (pc.signalingState === 'closed') return;
@@ -96,22 +98,19 @@ export function WebRTCPlayer() {
             });
         });
 
-        // 3. Dengarkan answer dari kamera
         const unsubscribeAnswer = onSnapshot(cameraSignalingRef, (snapshot) => {
+            if (isCancelled || pc.signalingState === 'closed') return;
             const data = snapshot.data();
-            if (pc.signalingState === 'closed') return;
             if (!pc.currentRemoteDescription && data?.answer) {
                 const answerDescription = new RTCSessionDescription(data.answer);
                 pc.setRemoteDescription(answerDescription).catch(e => console.error("Player: Error setting remote description", e));
             }
         });
 
-        // 4. Buat offer
         try {
-            if (pc.signalingState === 'closed') return;
+            if (pc.signalingState !== 'stable') return;
             const offerDescription = await pc.createOffer();
-            
-            if (pc.signalingState === 'closed') return;
+            if (isCancelled) return;
             await pc.setLocalDescription(offerDescription);
             
             const offer = {
@@ -121,7 +120,7 @@ export function WebRTCPlayer() {
             
             await setDoc(controlSignalingRef, { offer });
         } catch(e) {
-            if (pc.signalingState !== 'closed') {
+            if (!isCancelled) {
                 console.error("Gagal membuat offer: ", e);
                 toast({ variant: 'destructive', title: 'Gagal Memulai Stream', description: 'Tidak dapat membuat offer WebRTC.' });
             }
@@ -136,7 +135,9 @@ export function WebRTCPlayer() {
     const unsubscribePromise = setupConnection();
 
     return () => {
+      isCancelled = true;
       unsubscribePromise.then(unsub => unsub && unsub());
+      
       if (pc.signalingState !== 'closed') {
         pc.close();
       }
