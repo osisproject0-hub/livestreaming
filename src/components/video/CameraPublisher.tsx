@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useUser, useFirestore, useMemoFirebase, useAuth } from "@/firebase";
-import { doc, onSnapshot, setDoc, collection, addDoc } from "firebase/firestore";
+import { doc, onSnapshot, setDoc, collection, addDoc, getDocs, writeBatch } from "firebase/firestore";
 import { useToast } from "@/hooks/use-toast";
 import { Loader2, Video, VideoOff } from "lucide-react";
 import { signInAnonymously } from "firebase/auth";
@@ -25,8 +25,6 @@ export function CameraPublisher({ userId, streamId }: { userId: string, streamId
   const [connectionState, setConnectionState] = useState<RTCPeerConnectionState>('new');
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
 
-  // Automatically sign in anonymously if not already logged in.
-  // This is the "login as camera" mechanism.
   useEffect(() => {
     if (!isUserLoading && !user) {
       signInAnonymously(auth).catch((error) => {
@@ -36,8 +34,7 @@ export function CameraPublisher({ userId, streamId }: { userId: string, streamId
     }
   }, [user, isUserLoading, auth, toast]);
 
-  // Firestore paths are now constructed from props, not the local user.
-  const signalingRef = useMemoFirebase(() => 
+  const controlSignalingRef = useMemoFirebase(() => 
     doc(db, 'users', userId, 'streams', streamId, 'webrtcSignaling', 'control'),
     [db, userId, streamId]
   );
@@ -47,89 +44,105 @@ export function CameraPublisher({ userId, streamId }: { userId: string, streamId
     [db, userId, streamId]
   );
 
-  const iceCandidatesRef = useMemoFirebase(() =>
+  const cameraIceCandidatesRef = useMemoFirebase(() =>
     collection(db, 'users', userId, 'streams', streamId, 'webrtcSignaling', 'camera', 'iceCandidates'),
     [db, userId, streamId]
   );
   
-  const remoteIceCandidatesRef = useMemoFirebase(() =>
+  const controlIceCandidatesRef = useMemoFirebase(() =>
     collection(db, 'users', userId, 'streams', streamId, 'webrtcSignaling', 'control', 'iceCandidates'),
     [db, userId, streamId]
   );
 
   useEffect(() => {
-    // Wait until we have an anonymous user session and all refs are ready
-    if (!user || !signalingRef || !cameraSignalingRef || !iceCandidatesRef || !remoteIceCandidatesRef) return;
+    if (!user || !db || !controlSignalingRef || !cameraSignalingRef || !cameraIceCandidatesRef || !controlIceCandidatesRef) return;
 
-    const pc = new RTCPeerConnection(stunServers);
+    let pc = new RTCPeerConnection(stunServers);
     pcRef.current = pc;
     setConnectionState(pc.connectionState);
     pc.onconnectionstatechange = () => setConnectionState(pc.connectionState);
 
-    // 1. Dapatkan media lokal
-    navigator.mediaDevices.getUserMedia({ video: true, audio: true })
-      .then(stream => {
-        setHasPermission(true);
-        if (localVideoRef.current) {
-          localVideoRef.current.srcObject = stream;
+    const setupConnection = async () => {
+        // Bersihkan data sinyal lama
+        const batch = writeBatch(db);
+        batch.delete(cameraSignalingRef);
+        const iceSnapshot = await getDocs(cameraIceCandidatesRef);
+        iceSnapshot.forEach(doc => batch.delete(doc.ref));
+        await batch.commit();
+        
+        // 1. Dapatkan media lokal
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+            setHasPermission(true);
+            if (localVideoRef.current) {
+                localVideoRef.current.srcObject = stream;
+            }
+            stream.getTracks().forEach(track => pc.addTrack(track, stream));
+        } catch (err) {
+            setHasPermission(false);
+            console.error("Gagal mendapatkan media:", err);
+            toast({ variant: 'destructive', title: 'Akses Kamera Ditolak', description: 'Izinkan akses kamera dan mikrofon.' });
+            return; // Stop if no media
         }
-        stream.getTracks().forEach(track => pc.addTrack(track, stream));
-      })
-      .catch(err => {
-        setHasPermission(false);
-        console.error("Gagal mendapatkan media:", err);
-        toast({ variant: 'destructive', title: 'Akses Kamera Ditolak', description: 'Izinkan akses kamera dan mikrofon.' });
-      });
 
-    // 2. Handle ICE candidates for this camera client
-    pc.onicecandidate = event => {
-        event.candidate && addDoc(iceCandidatesRef, event.candidate.toJSON());
+        // 2. Handle ICE candidates
+        pc.onicecandidate = event => {
+            event.candidate && addDoc(cameraIceCandidatesRef, event.candidate.toJSON());
+        };
+        
+        // Listen for ICE candidates from the admin
+        const unsubscribeRemoteIce = onSnapshot(controlIceCandidatesRef, (snapshot) => {
+            snapshot.docChanges().forEach((change) => {
+                if (change.type === 'added') {
+                    const candidate = new RTCIceCandidate(change.doc.data());
+                    pc.addIceCandidate(candidate).catch(e => console.error("Publisher: Error adding ICE candidate: ", e));
+                }
+            });
+        });
+
+        // 3. Dengarkan offer dari admin dan buat answer
+        const unsubscribeSignaling = onSnapshot(controlSignalingRef, async (snapshot) => {
+          const data = snapshot.data();
+          if (data?.offer && !pc.currentRemoteDescription) {
+            try {
+                await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
+                const answerDescription = await pc.createAnswer();
+                await pc.setLocalDescription(answerDescription);
+
+                const answer = {
+                    type: answerDescription.type,
+                    sdp: answerDescription.sdp,
+                };
+
+                await setDoc(cameraSignalingRef, { answer }, { merge: true });
+            } catch(e) {
+                console.error("Gagal membuat answer:", e);
+                toast({ variant: 'destructive', title: 'Gagal Menjawab', description: 'Tidak dapat membuat answer WebRTC.' });
+            }
+          }
+        });
+
+        return () => {
+            unsubscribeSignaling();
+            unsubscribeRemoteIce();
+        }
     };
     
-    // Listen for ICE candidates from the admin/control client
-    const unsubscribeRemoteIce = onSnapshot(remoteIceCandidatesRef, (snapshot) => {
-        snapshot.docChanges().forEach((change) => {
-            if (change.type === 'added') {
-                const candidate = new RTCIceCandidate(change.doc.data());
-                pc.addIceCandidate(candidate).catch(e => console.error("Error adding ICE candidate: ", e));
-            }
-        });
-    });
-
-    // 3. Dengarkan offer dari admin dan buat answer
-    const unsubscribeSignaling = onSnapshot(signalingRef, async (snapshot) => {
-      const data = snapshot.data();
-      if (data?.offer && !pc.currentRemoteDescription) {
-        try {
-            await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
-            const answerDescription = await pc.createAnswer();
-            await pc.setLocalDescription(answerDescription);
-
-            const answer = {
-                type: answerDescription.type,
-                sdp: answerDescription.sdp,
-            };
-
-            await setDoc(cameraSignalingRef, { answer }, { merge: true });
-        } catch(e) {
-            console.error("Gagal membuat answer:", e);
-            toast({ variant: 'destructive', title: 'Gagal Menjawab', description: 'Tidak dapat membuat answer WebRTC.' });
-        }
-      }
-    });
+    const unsubscribePromise = setupConnection();
 
     return () => {
-        unsubscribeSignaling();
-        unsubscribeRemoteIce();
-        pc.close();
-        pcRef.current = null;
+        unsubscribePromise.then(unsub => unsub && unsub());
+        if(pcRef.current){
+            pcRef.current.close();
+            pcRef.current = null;
+        }
         if(localVideoRef.current?.srcObject){
             const stream = localVideoRef.current.srcObject as MediaStream;
             stream.getTracks().forEach(track => track.stop());
             localVideoRef.current.srcObject = null;
         }
     }
-  }, [user, signalingRef, cameraSignalingRef, iceCandidatesRef, remoteIceCandidatesRef, toast]);
+  }, [user, db, controlSignalingRef, cameraSignalingRef, cameraIceCandidatesRef, controlIceCandidatesRef, toast]);
   
   if (isUserLoading || !user) {
      return (

@@ -5,7 +5,7 @@ import { useToast } from '@/hooks/use-toast';
 import { CameraOff, Loader2 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { useUser, useFirestore, useMemoFirebase } from '@/firebase';
-import { doc, onSnapshot, setDoc, collection, addDoc, getDocs, deleteDoc } from 'firebase/firestore';
+import { doc, onSnapshot, setDoc, collection, addDoc, getDocs, writeBatch } from 'firebase/firestore';
 
 // Konfigurasi STUN server Google
 const stunServers = {
@@ -18,31 +18,35 @@ const stunServers = {
 export function WebRTCPlayer() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
-  const remoteStreamRef = useRef<MediaStream | null>(null);
   const { activeStreamId } = useApp();
   const { user } = useUser();
   const db = useFirestore();
   const { toast } = useToast();
   const [connectionState, setConnectionState] = useState<RTCPeerConnectionState>('new');
   
-  const signalingRef = useMemoFirebase(() => 
+  const controlSignalingRef = useMemoFirebase(() => 
     user && activeStreamId ? doc(db, 'users', user.uid, 'streams', activeStreamId, 'webrtcSignaling', 'control') : null,
     [db, user, activeStreamId]
   );
   
-  const iceCandidatesRef = useMemoFirebase(() =>
+  const cameraSignalingRef = useMemoFirebase(() =>
+    user && activeStreamId ? doc(db, 'users', user.uid, 'streams', activeStreamId, 'webrtcSignaling', 'camera') : null,
+    [db, user, activeStreamId]
+  );
+
+  const controlIceCandidatesRef = useMemoFirebase(() =>
     user && activeStreamId ? collection(db, 'users', user.uid, 'streams', activeStreamId, 'webrtcSignaling', 'control', 'iceCandidates') : null,
     [db, user, activeStreamId]
   );
   
-  const remoteIceCandidatesRef = useMemoFirebase(() =>
+  const cameraIceCandidatesRef = useMemoFirebase(() =>
     user && activeStreamId ? collection(db, 'users', user.uid, 'streams', activeStreamId, 'webrtcSignaling', 'camera', 'iceCandidates') : null,
     [db, user, activeStreamId]
   );
 
 
   useEffect(() => {
-    if (!user || !activeStreamId || !signalingRef || !iceCandidatesRef) return;
+    if (!user || !activeStreamId || !db || !controlSignalingRef || !cameraSignalingRef || !controlIceCandidatesRef || !cameraIceCandidatesRef) return;
 
     // 1. Inisialisasi Peer Connection
     const pc = new RTCPeerConnection(stunServers);
@@ -51,22 +55,53 @@ export function WebRTCPlayer() {
     
     pc.onconnectionstatechange = () => setConnectionState(pc.connectionState);
 
-    // 2. Setup stream remote
-    if (!remoteStreamRef.current) {
-        remoteStreamRef.current = new MediaStream();
+    const remoteStream = new MediaStream();
+    if(videoRef.current) {
+        videoRef.current.srcObject = remoteStream;
     }
     
     pc.ontrack = (event) => {
       event.streams[0].getTracks().forEach(track => {
-        remoteStreamRef.current?.addTrack(track);
+        remoteStream.addTrack(track);
       });
-      if (videoRef.current) {
-        videoRef.current.srcObject = remoteStreamRef.current;
-      }
     };
     
-    // 3. Buat offer
-    const createAndSendOffer = async () => {
+    const setupConnection = async () => {
+        // Bersihkan data sinyal lama
+        const batch = writeBatch(db);
+        batch.delete(controlSignalingRef);
+        batch.delete(cameraSignalingRef);
+        const controlIceSnapshot = await getDocs(controlIceCandidatesRef);
+        controlIceSnapshot.forEach(doc => batch.delete(doc.ref));
+        const cameraIceSnapshot = await getDocs(cameraIceCandidatesRef);
+        cameraIceSnapshot.forEach(doc => batch.delete(doc.ref));
+        await batch.commit();
+
+        // 2. Handle ICE candidates
+        pc.onicecandidate = event => {
+            event.candidate && addDoc(controlIceCandidatesRef, event.candidate.toJSON());
+        };
+        
+        // Dengarkan ICE candidates dari kamera
+        const unsubscribeRemoteIce = onSnapshot(cameraIceCandidatesRef, (snapshot) => {
+            snapshot.docChanges().forEach((change) => {
+                if (change.type === 'added') {
+                    const candidate = new RTCIceCandidate(change.doc.data());
+                    pc.addIceCandidate(candidate).catch(e => console.error("Player: Error adding ICE candidate", e));
+                }
+            });
+        });
+
+        // 3. Dengarkan answer dari kamera
+        const unsubscribeAnswer = onSnapshot(cameraSignalingRef, (snapshot) => {
+            const data = snapshot.data();
+            if (!pc.currentRemoteDescription && data?.answer) {
+                const answerDescription = new RTCSessionDescription(data.answer);
+                pc.setRemoteDescription(answerDescription).catch(e => console.error("Player: Error setting remote description", e));
+            }
+        });
+
+        // 4. Buat offer
         try {
             const offerDescription = await pc.createOffer();
             await pc.setLocalDescription(offerDescription);
@@ -76,53 +111,33 @@ export function WebRTCPlayer() {
                 type: offerDescription.type,
             };
             
-            await setDoc(signalingRef, { offer }, { merge: true });
+            await setDoc(controlSignalingRef, { offer });
         } catch(e) {
             console.error("Gagal membuat offer: ", e);
             toast({ variant: 'destructive', title: 'Gagal Memulai Stream', description: 'Tidak dapat membuat offer WebRTC.' });
         }
-    };
-    
-    createAndSendOffer();
 
-
-    // 4. Dengarkan answer
-    const unsubscribeSignaling = onSnapshot(signalingRef, (snapshot) => {
-        const data = snapshot.data();
-        if (data?.answer && !pc.currentRemoteDescription) {
-            const answerDescription = new RTCSessionDescription(data.answer);
-            pc.setRemoteDescription(answerDescription);
+        return () => {
+            unsubscribeRemoteIce();
+            unsubscribeAnswer();
         }
-    });
-
-    // 5. Handle ICE candidates
-    pc.onicecandidate = event => {
-        event.candidate && addDoc(iceCandidatesRef, event.candidate.toJSON());
-    };
+    }
     
-    const unsubscribeRemoteIce = onSnapshot(remoteIceCandidatesRef, (snapshot) => {
-        snapshot.docChanges().forEach((change) => {
-            if (change.type === 'added') {
-                const candidate = new RTCIceCandidate(change.doc.data());
-                pc.addIceCandidate(candidate);
-            }
-        });
-    });
+    const unsubscribePromise = setupConnection();
 
     return () => {
-      unsubscribeSignaling();
-      unsubscribeRemoteIce();
-      pc.close();
-      if(remoteStreamRef.current) {
-        remoteStreamRef.current.getTracks().forEach(track => track.stop());
-        remoteStreamRef.current = null;
+      unsubscribePromise.then(unsub => unsub && unsub());
+      if (pcRef.current) {
+        pcRef.current.close();
+        pcRef.current = null;
       }
-      if (videoRef.current) {
+      if(videoRef.current) {
+        const stream = videoRef.current.srcObject as MediaStream;
+        stream?.getTracks().forEach(track => track.stop());
         videoRef.current.srcObject = null;
       }
-      pcRef.current = null;
     };
-  }, [user, activeStreamId, db, signalingRef, iceCandidatesRef, remoteIceCandidatesRef, toast]);
+  }, [user, activeStreamId, db, controlSignalingRef, cameraSignalingRef, controlIceCandidatesRef, cameraIceCandidatesRef, toast]);
 
 
   const renderContent = () => {
