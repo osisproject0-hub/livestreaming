@@ -53,7 +53,9 @@ export function WebRTCPlayer() {
     pcRef.current = pc;
     setConnectionState(pc.connectionState);
     
-    pc.onconnectionstatechange = () => setConnectionState(pc.connectionState);
+    pc.onconnectionstatechange = () => {
+      if (pc) setConnectionState(pc.connectionState);
+    };
 
     const remoteStream = new MediaStream();
     if(videoRef.current) {
@@ -79,6 +81,7 @@ export function WebRTCPlayer() {
 
         // 2. Handle ICE candidates
         pc.onicecandidate = event => {
+            if (pc.signalingState === 'closed') return;
             event.candidate && addDoc(controlIceCandidatesRef, event.candidate.toJSON());
         };
         
@@ -86,6 +89,7 @@ export function WebRTCPlayer() {
         const unsubscribeRemoteIce = onSnapshot(cameraIceCandidatesRef, (snapshot) => {
             snapshot.docChanges().forEach((change) => {
                 if (change.type === 'added') {
+                    if (pc.signalingState === 'closed') return;
                     const candidate = new RTCIceCandidate(change.doc.data());
                     pc.addIceCandidate(candidate).catch(e => console.error("Player: Error adding ICE candidate", e));
                 }
@@ -95,6 +99,7 @@ export function WebRTCPlayer() {
         // 3. Dengarkan answer dari kamera
         const unsubscribeAnswer = onSnapshot(cameraSignalingRef, (snapshot) => {
             const data = snapshot.data();
+            if (pc.signalingState === 'closed') return;
             if (!pc.currentRemoteDescription && data?.answer) {
                 const answerDescription = new RTCSessionDescription(data.answer);
                 pc.setRemoteDescription(answerDescription).catch(e => console.error("Player: Error setting remote description", e));
@@ -103,7 +108,10 @@ export function WebRTCPlayer() {
 
         // 4. Buat offer
         try {
+            if (pc.signalingState === 'closed') return;
             const offerDescription = await pc.createOffer();
+            
+            if (pc.signalingState === 'closed') return;
             await pc.setLocalDescription(offerDescription);
             
             const offer = {
@@ -113,8 +121,10 @@ export function WebRTCPlayer() {
             
             await setDoc(controlSignalingRef, { offer });
         } catch(e) {
-            console.error("Gagal membuat offer: ", e);
-            toast({ variant: 'destructive', title: 'Gagal Memulai Stream', description: 'Tidak dapat membuat offer WebRTC.' });
+            if (pc.signalingState !== 'closed') {
+                console.error("Gagal membuat offer: ", e);
+                toast({ variant: 'destructive', title: 'Gagal Memulai Stream', description: 'Tidak dapat membuat offer WebRTC.' });
+            }
         }
 
         return () => {
@@ -127,10 +137,14 @@ export function WebRTCPlayer() {
 
     return () => {
       unsubscribePromise.then(unsub => unsub && unsub());
-      if (pcRef.current) {
-        pcRef.current.close();
+      if (pc.signalingState !== 'closed') {
+        pc.close();
+      }
+      
+      if (pcRef.current === pc) {
         pcRef.current = null;
       }
+
       if(videoRef.current) {
         const stream = videoRef.current.srcObject as MediaStream;
         stream?.getTracks().forEach(track => track.stop());

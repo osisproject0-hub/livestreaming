@@ -60,7 +60,9 @@ export function CameraPublisher({ userId, streamId }: { userId: string, streamId
     let pc = new RTCPeerConnection(stunServers);
     pcRef.current = pc;
     setConnectionState(pc.connectionState);
-    pc.onconnectionstatechange = () => setConnectionState(pc.connectionState);
+    pc.onconnectionstatechange = () => {
+        if(pc) setConnectionState(pc.connectionState);
+    };
 
     const setupConnection = async () => {
         // Bersihkan data sinyal lama
@@ -87,6 +89,7 @@ export function CameraPublisher({ userId, streamId }: { userId: string, streamId
 
         // 2. Handle ICE candidates
         pc.onicecandidate = event => {
+            if (pc.signalingState === 'closed') return;
             event.candidate && addDoc(cameraIceCandidatesRef, event.candidate.toJSON());
         };
         
@@ -94,6 +97,7 @@ export function CameraPublisher({ userId, streamId }: { userId: string, streamId
         const unsubscribeRemoteIce = onSnapshot(controlIceCandidatesRef, (snapshot) => {
             snapshot.docChanges().forEach((change) => {
                 if (change.type === 'added') {
+                    if (pc.signalingState === 'closed') return;
                     const candidate = new RTCIceCandidate(change.doc.data());
                     pc.addIceCandidate(candidate).catch(e => console.error("Publisher: Error adding ICE candidate: ", e));
                 }
@@ -102,11 +106,16 @@ export function CameraPublisher({ userId, streamId }: { userId: string, streamId
 
         // 3. Dengarkan offer dari admin dan buat answer
         const unsubscribeSignaling = onSnapshot(controlSignalingRef, async (snapshot) => {
+          if (pc.signalingState === 'closed') return;
           const data = snapshot.data();
           if (data?.offer && !pc.currentRemoteDescription) {
             try {
                 await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
+                
+                if (pc.signalingState === 'closed') return;
                 const answerDescription = await pc.createAnswer();
+                
+                if (pc.signalingState === 'closed') return;
                 await pc.setLocalDescription(answerDescription);
 
                 const answer = {
@@ -116,8 +125,10 @@ export function CameraPublisher({ userId, streamId }: { userId: string, streamId
 
                 await setDoc(cameraSignalingRef, { answer }, { merge: true });
             } catch(e) {
-                console.error("Gagal membuat answer:", e);
-                toast({ variant: 'destructive', title: 'Gagal Menjawab', description: 'Tidak dapat membuat answer WebRTC.' });
+                if (pc.signalingState !== 'closed') {
+                    console.error("Gagal membuat answer:", e);
+                    toast({ variant: 'destructive', title: 'Gagal Menjawab', description: 'Tidak dapat membuat answer WebRTC.' });
+                }
             }
           }
         });
@@ -132,10 +143,13 @@ export function CameraPublisher({ userId, streamId }: { userId: string, streamId
 
     return () => {
         unsubscribePromise.then(unsub => unsub && unsub());
-        if(pcRef.current){
-            pcRef.current.close();
+        if(pc.signalingState !== 'closed'){
+            pc.close();
+        }
+        if (pcRef.current === pc) {
             pcRef.current = null;
         }
+
         if(localVideoRef.current?.srcObject){
             const stream = localVideoRef.current.srcObject as MediaStream;
             stream.getTracks().forEach(track => track.stop());
