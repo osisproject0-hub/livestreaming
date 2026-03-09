@@ -1,10 +1,11 @@
 'use client';
 
 import { useEffect, useRef, useState } from "react";
-import { useUser, useFirestore, useMemoFirebase } from "@/firebase";
+import { useUser, useFirestore, useMemoFirebase, useAuth } from "@/firebase";
 import { doc, onSnapshot, setDoc, collection, addDoc } from "firebase/firestore";
 import { useToast } from "@/hooks/use-toast";
 import { Loader2, Video, VideoOff } from "lucide-react";
+import { signInAnonymously } from "firebase/auth";
 
 // Konfigurasi STUN server Google
 const stunServers = {
@@ -14,61 +15,56 @@ const stunServers = {
   ],
 };
 
-export function CameraPublisher({ streamId }: { streamId: string }) {
+export function CameraPublisher({ userId, streamId }: { userId: string, streamId: string }) {
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
-  const { user } = useUser();
+  const auth = useAuth();
+  const { user, isUserLoading } = useUser(); // Used for anonymous login check
   const db = useFirestore();
   const { toast } = useToast();
   const [connectionState, setConnectionState] = useState<RTCPeerConnectionState>('new');
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
-  const [userId, setUserId] = useState<string | null>(null);
 
-  // Ekstrak userId dari streamId (asumsi format streamId adalah 'userId_somehash')
-  // Ini adalah penyederhanaan. Dalam aplikasi nyata, Anda mungkin memiliki cara yang lebih baik untuk mengetahui userId.
+  // Automatically sign in anonymously if not already logged in.
+  // This is the "login as camera" mechanism.
   useEffect(() => {
-     // Asumsi sederhana: streamId tidak secara langsung mengandung userId.
-     // Kita akan mencoba mencari dokumen stream untuk mendapatkan operatorId.
-     // Dalam skenario ini, kita akan mengasumsikan kita tidak tahu userId dan perlu menemukannya, 
-     // tetapi karena aturan keamanan, kita tidak bisa query collection 'users'.
-     // Untuk demo ini, kita akan mengasumsikan user saat ini adalah bagian dari stream (misal. admin)
-     // dan mencari di stream mereka. Ini TIDAK akan berhasil untuk pengguna eksternal.
-     // Solusi nyata: halaman publik atau otentikasi tamu untuk publisher.
-     // Untuk sekarang, kita akan melewati asumsi userId dari URL dan menunggu user login.
-     if(user) {
-        setUserId(user.uid);
-     }
-  }, [streamId, user]);
+    if (!isUserLoading && !user) {
+      signInAnonymously(auth).catch((error) => {
+        console.error("Camera anonymous login failed:", error);
+        toast({ variant: 'destructive', title: 'Login Kamera Gagal', description: 'Tidak dapat mengautentikasi sesi kamera.' });
+      });
+    }
+  }, [user, isUserLoading, auth, toast]);
 
-
+  // Firestore paths are now constructed from props, not the local user.
   const signalingRef = useMemoFirebase(() => 
-    userId ? doc(db, 'users', userId, 'streams', streamId, 'webrtcSignaling', 'control') : null,
+    doc(db, 'users', userId, 'streams', streamId, 'webrtcSignaling', 'control'),
     [db, userId, streamId]
   );
   
   const cameraSignalingRef = useMemoFirebase(() =>
-    userId ? doc(db, 'users', userId, 'streams', streamId, 'webrtcSignaling', 'camera') : null,
+    doc(db, 'users', userId, 'streams', streamId, 'webrtcSignaling', 'camera'),
     [db, userId, streamId]
   );
 
   const iceCandidatesRef = useMemoFirebase(() =>
-    userId ? collection(db, 'users', userId, 'streams', streamId, 'webrtcSignaling', 'camera', 'iceCandidates') : null,
+    collection(db, 'users', userId, 'streams', streamId, 'webrtcSignaling', 'camera', 'iceCandidates'),
     [db, userId, streamId]
   );
   
   const remoteIceCandidatesRef = useMemoFirebase(() =>
-    userId ? collection(db, 'users', userId, 'streams', streamId, 'webrtcSignaling', 'control', 'iceCandidates') : null,
+    collection(db, 'users', userId, 'streams', streamId, 'webrtcSignaling', 'control', 'iceCandidates'),
     [db, userId, streamId]
   );
 
   useEffect(() => {
-    if (!signalingRef || !cameraSignalingRef || !iceCandidatesRef || !remoteIceCandidatesRef) return;
-    
+    // Wait until we have an anonymous user session and all refs are ready
+    if (!user || !signalingRef || !cameraSignalingRef || !iceCandidatesRef || !remoteIceCandidatesRef) return;
+
     const pc = new RTCPeerConnection(stunServers);
     pcRef.current = pc;
     setConnectionState(pc.connectionState);
     pc.onconnectionstatechange = () => setConnectionState(pc.connectionState);
-
 
     // 1. Dapatkan media lokal
     navigator.mediaDevices.getUserMedia({ video: true, audio: true })
@@ -85,21 +81,22 @@ export function CameraPublisher({ streamId }: { streamId: string }) {
         toast({ variant: 'destructive', title: 'Akses Kamera Ditolak', description: 'Izinkan akses kamera dan mikrofon.' });
       });
 
-    // 2. Handle ICE candidates
+    // 2. Handle ICE candidates for this camera client
     pc.onicecandidate = event => {
         event.candidate && addDoc(iceCandidatesRef, event.candidate.toJSON());
     };
     
+    // Listen for ICE candidates from the admin/control client
     const unsubscribeRemoteIce = onSnapshot(remoteIceCandidatesRef, (snapshot) => {
         snapshot.docChanges().forEach((change) => {
             if (change.type === 'added') {
                 const candidate = new RTCIceCandidate(change.doc.data());
-                pc.addIceCandidate(candidate);
+                pc.addIceCandidate(candidate).catch(e => console.error("Error adding ICE candidate: ", e));
             }
         });
     });
 
-    // 3. Dengarkan offer dan buat answer
+    // 3. Dengarkan offer dari admin dan buat answer
     const unsubscribeSignaling = onSnapshot(signalingRef, async (snapshot) => {
       const data = snapshot.data();
       if (data?.offer && !pc.currentRemoteDescription) {
@@ -132,13 +129,13 @@ export function CameraPublisher({ streamId }: { streamId: string }) {
             localVideoRef.current.srcObject = null;
         }
     }
-  }, [signalingRef, cameraSignalingRef, iceCandidatesRef, remoteIceCandidatesRef, toast]);
-
-  if (!userId) {
+  }, [user, signalingRef, cameraSignalingRef, iceCandidatesRef, remoteIceCandidatesRef, toast]);
+  
+  if (isUserLoading || !user) {
      return (
         <div className="aspect-video w-full flex items-center justify-center bg-muted text-muted-foreground">
             <Loader2 className="h-8 w-8 animate-spin mr-2" />
-            Masuk untuk memulai stream...
+            Mengautentikasi sesi kamera...
         </div>
     )
   }

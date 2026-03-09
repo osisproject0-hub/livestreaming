@@ -1,4 +1,3 @@
-
 'use client';
 
 import { useApp } from "@/context/AppContext";
@@ -8,25 +7,27 @@ import { Input } from "../ui/input";
 import { Button } from "../ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { Label } from "../ui/label";
+import { useUser } from "@/firebase";
 
 export function StreamInfo() {
     const { activeStreamId } = useApp();
+    const { user } = useUser();
     const { toast } = useToast();
     
-    if (!activeStreamId) {
+    if (!activeStreamId || !user) {
         return (
             <Card>
                 <CardHeader>
                     <CardTitle>Informasi Stream</CardTitle>
                 </CardHeader>
                 <CardContent>
-                    <p className="text-muted-foreground">Tidak ada stream yang aktif.</p>
+                    <p className="text-muted-foreground">Tidak ada stream yang aktif atau pengguna tidak ditemukan.</p>
                 </CardContent>
             </Card>
         );
     }
     
-    const cameraUrl = `${window.location.origin}/camera/${activeStreamId}`;
+    const cameraUrl = `${window.location.origin}/camera/${user.uid}/${activeStreamId}`;
 
     const handleCopy = () => {
         navigator.clipboard.writeText(cameraUrl);
